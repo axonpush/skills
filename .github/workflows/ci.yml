@@ -2,25 +2,32 @@ name: CI
 
 on:
   push:
-    branches: [master]
+    branches: [master, dev]
+    paths: ['skills/**', '.github/workflows/ci.yml']
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ['skills/**', '.github/workflows/ci.yml']
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   lint:
     name: Lint helpers and SKILL.md frontmatter
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: vantible-shared
-    env:
-      CI_RUNNER_ENVIRONMENT: default
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Ensure PyYAML is available
+        run: python3 -c 'import yaml' 2>/dev/null || { sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends python3-yaml; }
 
       - name: Shellcheck helpers
         run: |
