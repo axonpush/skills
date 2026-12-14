@@ -1,60 +1,58 @@
 ---
 name: ts-mastra
-description: Wire axonpush tracing into a TypeScript Mastra project via `AxonPushMastraHooks`. Use when the user wants tool and workflow lifecycle events (start, end, error) from a Mastra workflow or agent.
+description: Trace a Mastra 1.x app (`@mastra/core` 1.16 or later) with axonpush by registering `AxonPushMastraExporter` in Mastra's observability config. Exports every span Mastra produces (agent runs, model calls with messages and tokens, tool calls, workflow steps) plus logs, metrics, scores and feedback, with trace and span identity preserved. Use when a TypeScript project imports `@mastra/core`.
 ---
 
-## Reference (live)
+# axonpush + Mastra
 
-Before applying this integration, fetch the latest README from the `axonpush/sdks` monorepo to capture any recent API changes:
+Docs: https://docs.axonpush.xyz/sdk-ts/integrations/mastra/
 
-- Python skills: `https://raw.githubusercontent.com/axonpush/sdks/master/packages/python/README.md`
-- TypeScript skills: `https://raw.githubusercontent.com/axonpush/sdks/master/packages/typescript/README.md`
+## Install and configure
 
-Use the section relevant to this framework. If the fetch fails (offline, rate-limited), use the static reference code below as a fallback.
+`npm install @axonpush/sdk @mastra/core @mastra/observability` (Mastra 1.16 or later in the 1.x line).
 
-# axonpush + Mastra Integration
+Environment (git-ignored env file): `AXONPUSH_API_KEY` (a key with `events:publish`; see `axonpush-integrate` for the claim-link flow), `AXONPUSH_CHANNEL_ID` (the default channel works; `apps_list` then `channels_list`, or the dashboard) and, for self-host only, `AXONPUSH_BASE_URL`. `new AxonPush()` reads them. No tenant id is needed: the key names its organisation.
 
-Integrate axonpush tracing into a project using Mastra.
+## Wire it
 
-## What gets added
+Register the exporter once on the `Mastra` instance; agent and workflow code does not change:
 
-- `AxonPushMastraHooks` with tool and workflow lifecycle methods
-- Events: `tool.*.start`, `tool.*.end`, `workflow.start`, `workflow.end`, `workflow.error`
-
-## Reference Code
-
-```typescript
+```ts
+import { Mastra } from "@mastra/core/mastra";
+import { Observability } from "@mastra/observability";
 import { AxonPush } from "@axonpush/sdk";
-import { AxonPushMastraHooks } from "@axonpush/sdk/integrations/mastra";
+import { AxonPushMastraExporter } from "@axonpush/sdk/integrations/mastra";
 
-const axonpush = new AxonPush({
-  apiKey: process.env.AXONPUSH_API_KEY!,
-  tenantId: process.env.AXONPUSH_TENANT_ID!,
-  baseUrl: process.env.AXONPUSH_BASE_URL,
+const axonpush = new AxonPush();
+
+export const mastra = new Mastra({
+  agents: { supportAgent },
+  observability: new Observability({
+    configs: {
+      default: {
+        serviceName: "support-agent",
+        exporters: [
+          new AxonPushMastraExporter({
+            client: axonpush,
+            channelId: process.env.AXONPUSH_CHANNEL_ID!,
+            serviceName: "support-agent",
+            release: process.env.GIT_SHA,
+          }),
+        ],
+      },
+    },
+  }),
 });
-
-const hooks = new AxonPushMastraHooks({
-  client: axonpush,
-  channelId: process.env.AXONPUSH_CHANNEL_ID,
-  agentId: "mastra",
-});
-
-// In your workflow or agent:
-// hooks.onWorkflowStart("my-workflow", input);
-// hooks.beforeToolUse("tool-name", input);
-// hooks.afterToolUse("tool-name", output);
-// hooks.onWorkflowEnd("my-workflow", output);
-// hooks.onWorkflowError("my-workflow", error);
 ```
 
-## Steps
+If the project already has an `observability` block, add the exporter to its existing `exporters` array instead of replacing it. Options: `serviceName`, `serviceVersion`, `release`, `agentId` (default `"mastra"`).
 
-1. Install `@axonpush/sdk` with the project's package manager, e.g. `npm install @axonpush/sdk` (or the `pnpm add`/`bun add`/`yarn add` equivalent)
-2. Add AXONPUSH_API_KEY, AXONPUSH_TENANT_ID, AXONPUSH_BASE_URL, AXONPUSH_CHANNEL_ID to .env
-3. Find the main workflow or agent entry point
-4. Add imports and create the hooks instance
-5. Call the appropriate hook methods at workflow/tool lifecycle points
+`AxonPushMastraHooks` targets the older Mastra 0.10 hook surface and is deprecated; on Mastra 1.x use the exporter.
 
-## Fail-Open
+## What gets recorded
 
-The SDK is fail-open by default (`failOpen: true`). If axonpush is unreachable, hook calls are silently suppressed.
+Each ended span (with its Mastra span type mapped to a semantic kind, model messages and token usage), logs as `app.log`, and metrics, scores and feedback as `custom` events with `metadata.signal`. Parent span ids are kept, so agent, model, tool and workflow step spans nest. Content is sent in full; only credentials and `redactKeys` are masked.
+
+## Verify
+
+Run an agent once, then `traces_list` with `service=support-agent` and `traces_get`.

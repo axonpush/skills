@@ -1,61 +1,50 @@
 ---
 name: ts-vercel-ai
-description: Wire axonpush tracing into a TypeScript project that uses the Vercel AI SDK (`ai` package, `generateText` / `streamText`) via `axonPushMiddleware`. Use when the user wants LLM call and streaming-token events from a Vercel AI workflow.
+description: Trace Vercel AI SDK calls (the `ai` package, with `generateText`, `streamText` or `generateObject`) with axonpush by wrapping the model with `axonPushMiddleware` through `wrapLanguageModel`. Records each model call's messages, system prompt, tool definitions, output, finish reason and token usage. Use when a TypeScript project imports `ai` with a provider such as `@ai-sdk/openai` or `@ai-sdk/anthropic`.
 ---
 
-## Reference (live)
+# axonpush + Vercel AI SDK
 
-Before applying this integration, fetch the latest README from the `axonpush/sdks` monorepo to capture any recent API changes:
+Docs: https://docs.axonpush.xyz/sdk-ts/integrations/vercel-ai/
 
-- Python skills: `https://raw.githubusercontent.com/axonpush/sdks/master/packages/python/README.md`
-- TypeScript skills: `https://raw.githubusercontent.com/axonpush/sdks/master/packages/typescript/README.md`
+## Install and configure
 
-Use the section relevant to this framework. If the fetch fails (offline, rate-limited), use the static reference code below as a fallback.
+`npm install @axonpush/sdk ai`.
 
-# axonpush + Vercel AI SDK Integration
+Environment (git-ignored env file): `AXONPUSH_API_KEY` (a key with `events:publish`; see `axonpush-integrate` for the claim-link flow), `AXONPUSH_CHANNEL_ID` (the default channel works; `apps_list` then `channels_list`, or the dashboard) and, for self-host only, `AXONPUSH_BASE_URL`. `new AxonPush()` reads them. No tenant id is needed: the key names its organisation.
 
-Integrate axonpush tracing into a project using the Vercel AI SDK.
+## Wire it
 
-## What gets added
-
-- `axonPushMiddleware` that wraps generateText/streamText with tracing
-- Events: `llm.start`, `llm.end`, `llm.token` (streaming)
-
-## Reference Code
-
-```typescript
+```ts
+import { generateText, wrapLanguageModel } from "ai";
+import { openai } from "@ai-sdk/openai";
 import { AxonPush } from "@axonpush/sdk";
 import { axonPushMiddleware } from "@axonpush/sdk/integrations/vercel-ai";
-import { generateText, streamText, wrapLanguageModel } from "ai";
 
-const axonpush = new AxonPush({
-  apiKey: process.env.AXONPUSH_API_KEY!,
-  tenantId: process.env.AXONPUSH_TENANT_ID!,
-  baseUrl: process.env.AXONPUSH_BASE_URL,
-});
+const axonpush = new AxonPush();
 
-const middleware = axonPushMiddleware({
-  client: axonpush,
-  channelId: process.env.AXONPUSH_CHANNEL_ID,
-  agentId: "vercel-ai",
-});
-
-// Option A: wrap the model
-// const tracedModel = wrapLanguageModel({ model: openai("gpt-4o"), middleware });
-// const result = await generateText({ model: tracedModel, prompt: "..." });
-
-// Option B: pass middleware directly (if supported)
-// const result = await generateText({ model, prompt: "...", experimental_telemetry: { middleware } });
+export async function answer(prompt: string) {
+  const model = wrapLanguageModel({
+    model: openai("gpt-4o"),
+    middleware: axonPushMiddleware({
+      client: axonpush,
+      channelId: process.env.AXONPUSH_CHANNEL_ID!,
+      agentId: "support-bot",
+    }),
+  });
+  const { text } = await generateText({ model, prompt });
+  return text;
+}
 ```
 
-## Steps
+The middleware fixes its trace when created, adopting the active OpenTelemetry trace when one is running, so wrap the model inside the request handler (wrapping is cheap) to get one trace per request. A model wrapped once at module load puts every call on one trace. Keep the provider and model the project already uses.
 
-1. Install `@axonpush/sdk` with the project's package manager, e.g. `npm install @axonpush/sdk` (or the `pnpm add`/`bun add`/`yarn add` equivalent)
-2. Add AXONPUSH_API_KEY, AXONPUSH_TENANT_ID, AXONPUSH_BASE_URL, AXONPUSH_CHANNEL_ID to .env
-3. Find files that call `generateText()` or `streamText()`
-4. Add imports and create the middleware
-5. Wrap the language model using `wrapLanguageModel({ model, middleware })`
+## What gets recorded
 
-## Fail-Open
+`llm.start` (messages, system instructions, tool definitions, provider and model), `llm.token` per streamed text delta, and `llm.end` (output messages, finish reason, response id and model, token usage). Both `wrapGenerate` and `wrapStream` are implemented and stream chunks pass through untouched. Tool execution inside `generateText` is not a separate event. Content is sent in full; only credentials and `redactKeys` are masked. Events are published as they happen; there is nothing to flush.
 
-The SDK is fail-open by default (`failOpen: true`). If axonpush is unreachable, the middleware passes through without tracing.
+If the project already sets `experimental_telemetry: { isEnabled: true }` and exports OpenTelemetry, use `otel-ts` instead of the middleware so calls are not recorded twice.
+
+## Verify
+
+Make one call, then `spans_list` with `kind: "model"` or `traces_list` with `agent=support-bot`.

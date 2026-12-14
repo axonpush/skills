@@ -1,55 +1,42 @@
 ---
 name: ts-langgraph
-description: Wire axonpush tracing into a TypeScript LangGraph.js project via `AxonPushLangGraphHandler`, including per-node graph events on top of the standard chain/LLM/tool lifecycle. Use when the user wants graph node-level observability.
+description: Trace a LangGraph.js app with axonpush using `AxonPushLangGraphHandler`, which records every StateGraph node traversal on top of the full LangChain chain, model and tool events. Use when a TypeScript project imports `@langchain/langgraph` and invokes a compiled graph.
 ---
 
-## Reference (live)
+# axonpush + LangGraph.js
 
-Before applying this integration, fetch the latest README from the `axonpush/sdks` monorepo to capture any recent API changes:
+Docs: https://docs.axonpush.xyz/sdk-ts/integrations/langgraph/
 
-- Python skills: `https://raw.githubusercontent.com/axonpush/sdks/master/packages/python/README.md`
-- TypeScript skills: `https://raw.githubusercontent.com/axonpush/sdks/master/packages/typescript/README.md`
+## Install and configure
 
-Use the section relevant to this framework. If the fetch fails (offline, rate-limited), use the static reference code below as a fallback.
+`npm install @axonpush/sdk @langchain/langgraph`.
 
-# axonpush + LangGraph (TypeScript) Integration
+Environment (git-ignored env file): `AXONPUSH_API_KEY` (a key with `events:publish`; see `axonpush-integrate` for the claim-link flow), `AXONPUSH_CHANNEL_ID` (the default channel works; `apps_list` then `channels_list`, or the dashboard) and, for self-host only, `AXONPUSH_BASE_URL`. `new AxonPush()` reads them. No tenant id is needed: the key names its organisation.
 
-Integrate axonpush tracing into a TypeScript LangGraph project.
+## Wire it
 
-## What gets added
-
-- `AxonPushLangGraphHandler` that extends `AxonPushCallbackHandler` with graph node-level tracing
-- Events: `chain.start`, `chain.end`, `graph.node.start`, `graph.node.end`, `llm.start`, `llm.end`, `tool.*.start`, `tool.end`
-
-## Reference Code
-
-```typescript
+```ts
 import { AxonPush } from "@axonpush/sdk";
 import { AxonPushLangGraphHandler } from "@axonpush/sdk/integrations/langgraph";
 
-const axonpush = new AxonPush({
-  apiKey: process.env.AXONPUSH_API_KEY!,
-  tenantId: process.env.AXONPUSH_TENANT_ID!,
-  baseUrl: process.env.AXONPUSH_BASE_URL,
-});
+const axonpush = new AxonPush();
 
-const handler = new AxonPushLangGraphHandler({
-  client: axonpush,
-  channelId: process.env.AXONPUSH_CHANNEL_ID,
-  agentId: "langgraph-agent",
-});
-
-// const result = await graph.invoke(input, { callbacks: [handler] });
+export async function runGraph(input: typeof State.State) {
+  const handler = new AxonPushLangGraphHandler({
+    client: axonpush,
+    channelId: process.env.AXONPUSH_CHANNEL_ID!,
+    agentId: "research-graph",
+  });
+  return graph.invoke(input, { callbacks: [handler] });
+}
 ```
 
-## Steps
+Build the handler per run: it fixes its trace when constructed, adopting the active OpenTelemetry trace when one is running. `agentId` defaults to `"langgraph"`.
 
-1. Install `@axonpush/sdk` with the project's package manager, e.g. `npm install @axonpush/sdk` (or the `pnpm add`/`bun add`/`yarn add` equivalent)
-2. Add AXONPUSH_API_KEY, AXONPUSH_TENANT_ID, AXONPUSH_BASE_URL, AXONPUSH_CHANNEL_ID to .env
-3. Find the main file where the LangGraph graph is invoked
-4. Add the imports and client initialisation (as module-level code)
-5. Add `{ callbacks: [handler] }` to `.invoke()` calls
+## What gets recorded
 
-## Fail-Open
+Everything the LangChain handler records (see `ts-langchain`), plus `graph.node.start` / `graph.node.end` per node with inputs and outputs, and `langgraph_node`, `langgraph_step`, `langgraph_triggers` and `thread_id` in metadata. Content is sent in full; only credentials and `redactKeys` are masked. Events are published as they happen; there is nothing to flush.
 
-The SDK is fail-open by default (`failOpen: true`). If axonpush is unreachable, tracing callbacks are silently suppressed.
+## Verify
+
+Run the graph once, then `traces_list` with `agent=research-graph` and `traces_get`; nodes, model calls and tool calls should be in one run.

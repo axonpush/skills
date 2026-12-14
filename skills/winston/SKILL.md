@@ -1,34 +1,45 @@
 ---
 name: winston
-description: Forward `winston` log records into axonpush as structured events. Adds an `AxonpushTransport` to the winston logger so existing `logger.info(...)` calls publish events. Use when the Node/TypeScript project uses winston (detected by `winston` in package.json).
+description: Ship winston log records to axonpush as OpenTelemetry-shaped app.log events with the transport from `createAxonPushWinstonTransport`. Use when a Node.js or TypeScript project logs with winston (`winston` in package.json).
 ---
 
-# axonpush + winston integration
+# axonpush + winston
 
-## Reference (live)
+Docs: https://docs.axonpush.xyz/sdk-ts/integrations/winston/
 
-`https://raw.githubusercontent.com/axonpush/sdks/master/packages/typescript/README.md`, "winston" section.
+## Install and configure
 
-## What gets added
+`npm install @axonpush/sdk winston winston-transport` (winston 3, winston-transport 4; optional peers). Environment: `AXONPUSH_API_KEY` (a key with `events:publish`) and `AXONPUSH_CHANNEL_ID` (the default channel works; find it with `apps_list` then `channels_list`). Optional `AXONPUSH_BASE_URL` for self-host.
 
-- `AxonpushTransport` from `@axonpush/sdk/integrations/winston` added to the winston logger's transports array.
-- Each log record becomes an event with `eventType: "app.log"`, `identifier: <logger.name>`, `payload: { level, message, ...meta }`.
+## Build the transport
 
-## Static reference
+The factory is async (it imports `winston-transport` lazily) and returns `Promise<unknown>`, so cast at the call site:
 
 ```ts
 import winston from "winston";
-import { AxonpushTransport } from "@axonpush/sdk/integrations/winston";
+import { AxonPush } from "@axonpush/sdk";
+import { createAxonPushWinstonTransport } from "@axonpush/sdk/integrations/winston";
 
-const logger = winston.createLogger({
+const client = new AxonPush();
+const axonpushTransport = (await createAxonPushWinstonTransport({
+  client,
+  channelId: process.env.AXONPUSH_CHANNEL_ID!,
+  serviceName: "my-api",
+})) as winston.transport;
+
+const log = winston.createLogger({
   level: "info",
-  transports: [
-    new winston.transports.Console(),
-    new AxonpushTransport(),  // reads AXONPUSH_* env vars
-  ],
+  transports: [new winston.transports.Console(), axonpushTransport],
 });
+log.info("user signed in", { userId: 42 });
 ```
+
+Options beyond `client` and `channelId`: `serviceName`, `serviceVersion`, `environment`, `agentId`, `mode`, `queueSize`, `overflowPolicy`, `shutdownTimeoutMs`. Metadata becomes OpenTelemetry `attributes`; winston levels map to OTel severities.
+
+## Flush
+
+`log()` only enqueues. On serverless hosts call `await (axonpushTransport as any).flushAxonPush()` at the end of each invocation; `close()` drains on shutdown.
 
 ## Verify
 
-`logger.info("hello from winston", { user: "alice" })` should appear in the dashboard within a few seconds.
+Log one line, then check `events_search` or the run's trace.

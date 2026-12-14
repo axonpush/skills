@@ -1,59 +1,49 @@
 ---
 name: ts-langchain
-description: Wire axonpush tracing into a TypeScript LangChain.js project via `AxonPushCallbackHandler`. Use when the user wants chain, LLM, and tool lifecycle events from any chain or agent executor invoked with `.invoke()`.
+description: Trace a LangChain.js app with axonpush using `AxonPushCallbackHandler`. Captures chain, chat model and tool calls in full (messages, tool arguments and results, tokens) on one trace that joins the active OpenTelemetry request span. Use when a TypeScript or Node project imports `langchain` or `@langchain/core` and calls `.invoke()`/`.stream()`. For StateGraph node events use ts-langgraph.
 ---
 
-## Reference (live)
+# axonpush + LangChain.js
 
-Before applying this integration, fetch the latest README from the `axonpush/sdks` monorepo to capture any recent API changes:
+Docs: https://docs.axonpush.xyz/sdk-ts/integrations/langchain/
 
-- Python skills: `https://raw.githubusercontent.com/axonpush/sdks/master/packages/python/README.md`
-- TypeScript skills: `https://raw.githubusercontent.com/axonpush/sdks/master/packages/typescript/README.md`
+## Install and configure
 
-Use the section relevant to this framework. If the fetch fails (offline, rate-limited), use the static reference code below as a fallback.
+`npm install @axonpush/sdk @langchain/core` (or the pnpm, bun, yarn equivalent).
 
-# axonpush + LangChain (TypeScript) Integration
+Environment (git-ignored env file): `AXONPUSH_API_KEY` (a key with `events:publish`; see `axonpush-integrate` for the claim-link flow), `AXONPUSH_CHANNEL_ID` (the default channel works; `apps_list` then `channels_list`, or the dashboard) and, for self-host only, `AXONPUSH_BASE_URL`. `new AxonPush()` reads them. No tenant id is needed: the key names its organisation.
 
-Integrate axonpush tracing into a TypeScript LangChain project.
+## Wire it
 
-## What gets added
+One client in a shared module, and a factory that builds a handler per invocation:
 
-- `AxonPushCallbackHandler` that auto-traces chain/LLM/tool lifecycle events
-- Events: `chain.start`, `chain.end`, `llm.start`, `llm.end`, `tool.*.start`, `tool.end`
-
-## Reference Code
-
-```typescript
+```ts
 import { AxonPush } from "@axonpush/sdk";
 import { AxonPushCallbackHandler } from "@axonpush/sdk/integrations/langchain";
 
-const axonpush = new AxonPush({
-  apiKey: process.env.AXONPUSH_API_KEY!,
-  tenantId: process.env.AXONPUSH_TENANT_ID!,
-  baseUrl: process.env.AXONPUSH_BASE_URL,
-});
+const axonpush = new AxonPush();
 
-const handler = new AxonPushCallbackHandler({
-  client: axonpush,
-  channelId: process.env.AXONPUSH_CHANNEL_ID,
-  agentId: "my-agent",
-});
-
-// For any chain:
-// const result = await chain.invoke(input, { callbacks: [handler] });
-
-// For an agent executor:
-// const result = await agentExecutor.invoke(input, { callbacks: [handler] });
+export function axonpushHandler(agentId = "my-agent") {
+  return new AxonPushCallbackHandler({
+    client: axonpush,
+    channelId: process.env.AXONPUSH_CHANNEL_ID!,
+    agentId,
+  });
+}
 ```
 
-## Steps
+```ts
+const result = await chain.invoke(input, { callbacks: [axonpushHandler("researcher")] });
+```
 
-1. Install `@axonpush/sdk` with the project's package manager, e.g. `npm install @axonpush/sdk` (or the `pnpm add`/`bun add`/`yarn add` equivalent)
-2. Add AXONPUSH_API_KEY, AXONPUSH_TENANT_ID, AXONPUSH_BASE_URL, AXONPUSH_CHANNEL_ID to .env
-3. Find the main file where chains/agents are invoked
-4. Add the imports and client initialisation (as module-level code)
-5. Add `{ callbacks: [handler] }` to `.invoke()` calls
+A handler fixes its trace when constructed, adopting the active OpenTelemetry span's trace id when there is one, so build it per request rather than once at module load. Use one `agentId` per logical agent. Pass `traceId` to join a trace started elsewhere.
 
-## Fail-Open
+## What gets recorded
 
-The SDK is fail-open by default (`failOpen: true`). If axonpush is unreachable, tracing callbacks are silently suppressed.
+`chain.start/end/error`, `llm.start/end/error` (messages, system instructions, tool definitions, model, finish reasons, token usage), `llm.token` when streaming, and `tool.<name>.start` / `tool.end` / `tool.error` with arguments and results. LangChain run ids and LangGraph node metadata are attached so the run tree can be rebuilt. Content is sent in full; only credentials and `redactKeys` on the client are masked.
+
+Each event is published as it happens, without a queue, so there is nothing to flush. The SDK is fail-open.
+
+## Verify
+
+Invoke once, then `traces_list` with `agent=<agentId>` and `traces_get`.

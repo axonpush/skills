@@ -1,60 +1,52 @@
 ---
 name: ts-anthropic
-description: Wire axonpush tracing into a TypeScript/Node project that calls the Anthropic SDK (`@anthropic-ai/sdk`, `messages.create`). Use when the user wants to observe Claude conversations, tool use, and tool results from a TypeScript service.
+description: Trace Anthropic SDK calls in TypeScript or Node (`@anthropic-ai/sdk`, `messages.create` and `messages.stream`) with axonpush using `AxonPushAnthropicTracer`. Records each request, the response blocks (text, thinking, tool use), stop reason and token usage including cache reads and writes. Use when JS/TS code calls Claude directly without an agent framework.
 ---
 
-## Reference (live)
+# axonpush + Anthropic SDK (TypeScript)
 
-Before applying this integration, fetch the latest README from the `axonpush/sdks` monorepo to capture any recent API changes:
+Docs: https://docs.axonpush.xyz/sdk-ts/integrations/anthropic/
 
-- Python skills: `https://raw.githubusercontent.com/axonpush/sdks/master/packages/python/README.md`
-- TypeScript skills: `https://raw.githubusercontent.com/axonpush/sdks/master/packages/typescript/README.md`
+## Install and configure
 
-Use the section relevant to this framework. If the fetch fails (offline, rate-limited), use the static reference code below as a fallback.
+`npm install @axonpush/sdk @anthropic-ai/sdk`.
 
-# axonpush + Anthropic/Claude (TypeScript) Integration
+Environment (git-ignored env file): `AXONPUSH_API_KEY` (a key with `events:publish`; see `axonpush-integrate` for the claim-link flow), `AXONPUSH_CHANNEL_ID` (the default channel works; `apps_list` then `channels_list`, or the dashboard) and, for self-host only, `AXONPUSH_BASE_URL`. `new AxonPush()` reads them. No tenant id is needed: the key names its organisation.
 
-Integrate axonpush tracing into a TypeScript project using the Anthropic SDK.
+## Wire it
 
-## What gets added
+The tracer forwards the call and returns the response unchanged. Swap each call site:
 
-- `AxonPushAnthropicTracer` that wraps `messages.create()` to trace conversations, tool use, and responses
-- Events: `conversation.turn`, `tool.*.start`, `agent.response`, `tool.result`
-
-## Reference Code
-
-```typescript
+```ts
+import Anthropic from "@anthropic-ai/sdk";
 import { AxonPush } from "@axonpush/sdk";
 import { AxonPushAnthropicTracer } from "@axonpush/sdk/integrations/anthropic";
 
-const axonpush = new AxonPush({
-  apiKey: process.env.AXONPUSH_API_KEY!,
-  tenantId: process.env.AXONPUSH_TENANT_ID!,
-  baseUrl: process.env.AXONPUSH_BASE_URL,
-});
+const axonpush = new AxonPush();
+const anthropic = new Anthropic();
 
-const tracer = new AxonPushAnthropicTracer({
-  client: axonpush,
-  channelId: process.env.AXONPUSH_CHANNEL_ID,
-  agentId: "claude-agent",
-});
-
-// Instead of: const response = await anthropic.messages.create(params)
-// Use:        const response = await tracer.createMessage(anthropic, params)
-
-// For tool results:
-// tracer.sendToolResult(toolUseId, result)
+export async function ask(question: string) {
+  const tracer = new AxonPushAnthropicTracer({
+    client: axonpush,
+    channelId: process.env.AXONPUSH_CHANNEL_ID!,
+    agentId: "support-bot",
+  });
+  return tracer.createMessage(anthropic, {
+    model: "claude-sonnet-4-5",
+    max_tokens: 1024,
+    messages: [{ role: "user", content: question }],
+  });
+}
 ```
 
-## Steps
+Streaming: `for await (const event of tracer.streamMessage(anthropic, { ...params, stream: true })) { ... }` yields every raw stream event. When the code runs a tool and sends the result back, report it: `tracer.sendToolResult(toolUseId, result)`.
 
-1. Install `@axonpush/sdk` with the project's package manager, e.g. `npm install @axonpush/sdk` (or the `pnpm add`/`bun add`/`yarn add` equivalent)
-2. Add AXONPUSH_API_KEY, AXONPUSH_TENANT_ID, AXONPUSH_BASE_URL, AXONPUSH_CHANNEL_ID to .env
-3. Find files that call `client.messages.create()` (the Anthropic API)
-4. Add imports and create the tracer
-5. Replace `anthropic.messages.create(params)` with `tracer.createMessage(anthropic, params)`
-6. For tool results, add `tracer.sendToolResult(toolUseId, result)` calls
+Build the tracer per request or conversation turn: it fixes its trace when constructed, adopting the active OpenTelemetry trace when one is running. `agentId` defaults to `"claude"`. Keep the model names the project already uses.
 
-## Fail-Open
+## What gets recorded
 
-The SDK is fail-open by default (`failOpen: true`). If axonpush is unreachable, tracing calls are silently suppressed.
+`conversation.turn` (model, messages, system instructions, tool definitions), `llm.token` when streaming, `tool.<name>.start` per `tool_use` block, `tool.result` when reported, and `conversation.turn.end` (output, stop reason, response id and model, input, output, cache read and cache creation tokens). Content is sent in full; only credentials and `redactKeys` are masked. Events are published as they happen; there is nothing to flush.
+
+## Verify
+
+Make one call, then `spans_list` with `kind: "model"` or `traces_get` for the run.

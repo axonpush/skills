@@ -1,31 +1,42 @@
 ---
 name: pino
-description: Forward `pino` log records into axonpush as structured events. Adds an `axonpush-pino` transport so existing `logger.info(...)` calls publish events. Use when the Node/TypeScript project uses pino (detected by `pino` in package.json).
+description: Ship pino log records to axonpush as OpenTelemetry-shaped app.log events through a non-blocking destination stream from `createAxonPushPinoStream`. Use when a Node.js or TypeScript project logs with pino (`pino` in package.json).
 ---
 
-# axonpush + pino integration
+# axonpush + pino
 
-## Reference (live)
+Docs: https://docs.axonpush.xyz/sdk-ts/integrations/pino/
 
-`https://raw.githubusercontent.com/axonpush/sdks/master/packages/typescript/README.md`, "pino" section.
+## Install and configure
 
-## What gets added
+`npm install @axonpush/sdk pino` (pino 9 or later; an optional peer dependency). Environment: `AXONPUSH_API_KEY` (a key with `events:publish`) and `AXONPUSH_CHANNEL_ID` (the default channel works; find it with `apps_list` then `channels_list`). Optional `AXONPUSH_BASE_URL` for self-host.
 
-- A pino transport from `@axonpush/sdk/integrations/pino` attached to the existing pino instance.
-- Each log record becomes an event with `eventType: "app.log"`, `identifier: <bindings.name | "log">`, `payload: { level, msg, ...rest }`.
-
-## Static reference
+## Build the stream
 
 ```ts
 import pino from "pino";
-import { axonpushTransport } from "@axonpush/sdk/integrations/pino";
+import { AxonPush } from "@axonpush/sdk";
+import { createAxonPushPinoStream } from "@axonpush/sdk/integrations/pino";
 
-const logger = pino({
-  level: "info",
-  transport: axonpushTransport(),  // reads AXONPUSH_* env vars
+const client = new AxonPush();
+const stream = createAxonPushPinoStream({
+  client,
+  channelId: process.env.AXONPUSH_CHANNEL_ID!,
+  serviceName: "my-api",
 });
+
+const log = pino({ level: "info" }, stream);
+log.info({ userId: 42 }, "user signed in");
 ```
+
+To keep stdout output as well, combine streams with `pino.multistream([{ stream: process.stdout }, { stream }])`. Options beyond `client` and `channelId`: `serviceName`, `serviceVersion`, `environment`, `agentId`, `mode` (`"background"` default, `"sync"` or `"bullmq"`), `queueSize`, `overflowPolicy`, `shutdownTimeoutMs`.
+
+Structured fields become OpenTelemetry `attributes`; pino levels map to OTel severities. Records logged inside a traced request carry its trace id.
+
+## Flush
+
+`write()` only enqueues. On serverless hosts, `await stream.flush()` at the end of each invocation (or wrap the handler with `flushAfterInvocation(stream, handler)` from the same module); `await stream.close()` on shutdown.
 
 ## Verify
 
-`logger.info({ event: "test" }, "hello from pino")` should appear in the dashboard within a few seconds.
+Log one line, then check `events_search` or the run's trace.

@@ -1,25 +1,17 @@
 ---
 name: otel-ts
-description: Forward a TypeScript/Node service's OpenTelemetry spans and logs into axonpush, either by pointing the stock OTLP exporter at the axonpush OTLP endpoint (no code) or by attaching AxonPushSpanExporter to the existing TracerProvider (adds agent attributes). Use for any Node service already instrumented with OpenTelemetry.
+description: Send a Node.js or TypeScript service's OpenTelemetry spans and logs to axonpush, either by pointing the stock OTLP/HTTP exporter or Collector at axonpush (no code change) or with `@axonpush/sdk/telemetry`, which attaches an axonpush OTLP exporter to the existing TracerProvider and adds GenAI span helpers. Use for any Node service that already uses OpenTelemetry (`@opentelemetry/*`, `@vercel/otel`, OpenLLMetry and similar).
 ---
 
 # axonpush + OpenTelemetry (TypeScript/Node)
 
-axonpush speaks OTLP/HTTP natively, so a service that already emits OpenTelemetry needs no new SDK. There are two paths; pick per the project, and they can coexist.
+axonpush accepts OTLP over HTTP at `/v1/traces` and `/v1/logs` (not `/v1/metrics`, not gRPC). A service that already emits OpenTelemetry needs no new SDK.
 
-## Reference (live)
+Docs: https://docs.axonpush.xyz/send-data/otlp/ and https://docs.axonpush.xyz/sdk-ts/telemetry/
 
-Before applying, fetch the current SDK monorepo README to catch any recent API change:
+## Path A: stock OTLP exporter (no code)
 
-- `https://raw.githubusercontent.com/axonpush/sdks/master/README.md` (source under `packages/typescript`)
-
-The published package is **`@axonpush/sdk`** on npm. Ignore the archived `axonpush/ts-sdk` repo, it is stale and still resolves. If the fetch fails (offline, rate-limited), use the static reference below.
-
-## Path A: stock OTLP exporter (no axonpush package, recommended when already instrumented)
-
-Point the standard OpenTelemetry `otlphttp` exporter at axonpush. The endpoint is the bare host; the exporter appends `/v1/traces` and `/v1/logs`. Auth is an axonpush API key in the `X-API-Key` header.
-
-If `workspaces_connect` already wrote the app's env (see `axonpush-integrate`), `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS` are set with a publish-only key bound to the workspace's app and environment, so the stock exporter needs no further configuration. Otherwise set them yourself:
+If `workspaces_connect` wrote the app's env (see `axonpush-integrate`), `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS` are already set. Otherwise:
 
 ```bash
 export OTEL_EXPORTER_OTLP_ENDPOINT="https://api.axonpush.xyz"
@@ -27,7 +19,7 @@ export OTEL_EXPORTER_OTLP_PROTOCOL="http/protobuf"
 export OTEL_EXPORTER_OTLP_HEADERS="X-API-Key=$AXONPUSH_API_KEY"
 ```
 
-Or in code:
+The endpoint is the bare host (self-host: your own API host); exporters append `/v1/traces` and `/v1/logs`. In code, a per-signal exporter takes the full path:
 
 ```ts
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
@@ -38,61 +30,45 @@ const exporter = new OTLPTraceExporter({
 });
 ```
 
-**Routing**: an **app-scoped** API key auto-routes, `/v1/traces` to a channel named `otlp-traces` and `/v1/logs` to `otlp-logs`, both created in the key's app on first use. A key with no app returns `400`: pin the key to an app, or add `X-Axonpush-Channel: <channelId>`. A public `pt_…` token always needs `X-Axonpush-Channel`.
+Add it to the existing provider's `BatchSpanProcessor` (or `spanProcessors` in `NodeSDK`); do not create a second provider.
 
-This path forwards raw OTel spans; it has no field for agent semantics. Use Path B or a framework sub-skill for those.
+## Path B: `@axonpush/sdk/telemetry` (GenAI helpers on the same provider)
 
-## Path B: AxonPushSpanExporter (adds agent attributes)
-
-`@opentelemetry/api` and `@opentelemetry/sdk-trace-base` are optional peer deps. Install them with `@axonpush/sdk` using the project's package manager:
+Use this when the service also makes model calls you want recorded as GenAI spans with content and tokens.
 
 ```bash
-npm install @axonpush/sdk @opentelemetry/api @opentelemetry/sdk-trace-base @opentelemetry/sdk-trace-node
-# or the bun / pnpm / yarn equivalent
+npm install @axonpush/sdk @opentelemetry/api @opentelemetry/sdk-trace-base @opentelemetry/sdk-trace-node @opentelemetry/exporter-trace-otlp-http @opentelemetry/resources
 ```
-
-If a `TracerProvider` already exists (via `provider.register()` or `@opentelemetry/sdk-node`), **attach to it** rather than creating a second one:
 
 ```ts
-import { trace } from "@opentelemetry/api";
-import { BatchSpanProcessor, BasicTracerProvider } from "@opentelemetry/sdk-trace-base";
-import { AxonPush } from "@axonpush/sdk";
-import { AxonPushSpanExporter } from "@axonpush/sdk/integrations/otel";
+import { configureTelemetry } from "@axonpush/sdk/telemetry";
 
-const axonpush = new AxonPush({
-  apiKey: process.env.AXONPUSH_API_KEY!,
-  tenantId: process.env.AXONPUSH_TENANT_ID!,
-  baseUrl: process.env.AXONPUSH_BASE_URL,
-});
-
-const provider = trace.getTracerProvider() as unknown as BasicTracerProvider;
-provider.addSpanProcessor(
-  new BatchSpanProcessor(
-    new AxonPushSpanExporter({
-      client: axonpush,
-      channelId: process.env.AXONPUSH_CHANNEL_ID,
-      serviceName: "my-service",
-    }),
-  ),
-);
+const telemetry = await configureTelemetry({ serviceName: "my-service", environment: "prod" });
+const tracer = telemetry.tracer();
 ```
 
-When no provider exists yet, create a `NodeTracerProvider` with a `service.name` resource, add the same processor, and `provider.register()`.
+It reads `AXONPUSH_API_KEY`, `AXONPUSH_BASE_URL` and `AXONPUSH_CHANNEL_ID` (optional) and attaches a batch OTLP exporter to `tracerProvider` if passed, else to the registered SDK provider, creating and registering a `NodeTracerProvider` only when none exists. Wrap model calls with `genaiSpan` and record them with `recordGenaiResponse` / `recordGenaiContent` (see `ts-custom`). `await telemetry.flush()` at the end of serverless invocations.
 
-Use `BatchSpanProcessor`, never `SimpleSpanProcessor`, in production.
+The older `AxonPushSpanExporter` from `@axonpush/sdk/integrations/otel` (spans converted to `app.span` events through the events API) still works; prefer the paths above for new code.
 
-## Which path
+## Where the data lands
 
-Path A touches no application code; take it when the service is already instrumented and you only have spans/logs. Path B is right when you want agent attributes on the spans or already run the axonpush SDK. Both end in the same store and the same trace.
+- An API key needs `events:publish` (else 403). It goes in `X-API-Key` (also accepted: `X-Axonpush-Api-Key`, `Authorization: Bearer ak_...`).
+- With no channel header, spans go to a channel named `otlp-traces` and logs to `otlp-logs` in the key's app, created on first use. A key not bound to an app uses an app named `OTLP`. Send `X-Axonpush-Channel: <channelId>` to choose a channel in the key's app.
+- Browser code must use a public `pt_` token (`X-Public-Token`), never an `ak_` key; it always writes to its own channel.
+- Environment: the key's bound environment, else `X-Axonpush-Environment: <slug>`, else the organisation's default. An unknown slug is rejected. The `x-axonpush-resolved-environment` and `x-axonpush-resolved-via` response headers show what was used.
 
 ## Correlation
 
-OTel spans join framework spans and Sentry events on one trace when they share a trace id. axonpush maps an OTel 32-hex trace id to and from its own UUID4 trace id deterministically, so two services that both run OTel and let the standard W3C propagators carry `traceparent` land in the same axonpush trace with no manual work. Across a non-OTel boundary, propagate `traceparent` yourself.
+Trace ids are standard 32-hex OpenTelemetry ids, and the axonpush SDK integrations reuse the active span's trace id. Keep the W3C propagators carrying `traceparent` across HTTP and queues and every service's spans, framework events and Sentry errors for one request land on one trace.
 
-## Fail-open
+## Rules
 
-`new AxonPush({ failOpen: true })` is the default, and the stock OTLP exporter drops on failure by design. If axonpush is unreachable, spans are dropped, never blocking the application.
+- Never register a second global provider.
+- Use `BatchSpanProcessor` in production.
+- Do not record one model call twice (an instrumentation library plus a framework integration or `genaiSpan`).
+- Exporters drop on failure by design; the app never blocks on axonpush.
 
-## Common pitfalls
+## Verify
 
-**Environment slug must match a registered tenant environment.** If you set `X-Axonpush-Environment`, it must match a slug registered for the tenant. An unknown slug is rejected. Confirm from `curl` via the `x-axonpush-resolved-environment` and `x-axonpush-resolved-via` response headers.
+Run one request, then `traces_list` with `service=<service.name>` and `traces_get`. If nothing arrives, `ingest_outcomes` shows dropped or rejected data and why.

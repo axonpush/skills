@@ -1,29 +1,41 @@
 ---
 name: console
-description: Forward Node/TypeScript `console.*` calls (log/info/warn/error/debug) into axonpush as structured events. Adds an `attachConsole()` patch that wraps the global console without breaking existing logs. Use when the project has no dedicated logger and relies on `console.*` (detected as the fallback when no other log library is in package.json).
+description: Mirror `console.log`, `info`, `warn`, `error` and `debug` calls from Node.js or TypeScript agent code to axonpush as agent.log or app.log events, without changing terminal output, using `setupConsoleCapture`. Use when a JS/TS agent or tool writes free-form output with console calls and no structured logger.
 ---
 
-# axonpush + console integration
+# axonpush console capture
 
-## Reference (live)
+Docs: https://docs.axonpush.xyz/sdk-ts/integrations/console/
 
-`https://raw.githubusercontent.com/axonpush/sdks/master/packages/typescript/README.md`, "console" section.
+`setupConsoleCapture` patches the console methods; the original still runs first, then each call is published as an OpenTelemetry-shaped log event. Lines are `agent.log` by default; pass `source: "app"` for a backend service. Prefer `pino` or `winston` when the project already uses one.
 
-## What gets added
+## Install and configure
 
-- `attachConsole()` from `@axonpush/sdk/integrations/console` patches `console.log/info/warn/error/debug`.
-- Original console output is preserved; axonpush gets a copy as an event with `eventType: "app.log"`, `identifier: console`, `payload: { level, args }`.
+`npm install @axonpush/sdk` (no peers). Environment: `AXONPUSH_API_KEY` (a key with `events:publish`) and `AXONPUSH_CHANNEL_ID` (the default channel works; find it with `apps_list` then `channels_list`).
 
-## Static reference
+## Patch the console
 
 ```ts
-import { attachConsole } from "@axonpush/sdk/integrations/console";
+import { AxonPush } from "@axonpush/sdk";
+import { setupConsoleCapture } from "@axonpush/sdk/integrations/console";
 
-attachConsole();  // reads AXONPUSH_* env vars; idempotent (re-calls are no-ops)
+const client = new AxonPush();
+const capture = setupConsoleCapture({
+  client,
+  channelId: process.env.AXONPUSH_CHANNEL_ID!,
+  agentId: "research-agent",
+  serviceName: "research-agent",
+});
+
+console.log("agent starting up");
 ```
 
-Place this at the top of the entry file (e.g. `src/index.ts`, `src/main.ts`) so it runs before any `console.*` call.
+Everything printed is sent as is, so make sure the code does not log secrets or personal data the user does not want stored.
+
+## Flush and restore
+
+`await capture.flush()` at the end of a serverless invocation; `capture.unpatch()` restores the console (do it in test teardown); `await capture.close()` drains and restores on shutdown.
 
 ## Verify
 
-`console.log("hello from console")` should appear in the dashboard within a few seconds.
+Log one line, then check `events_search` or the run's trace.

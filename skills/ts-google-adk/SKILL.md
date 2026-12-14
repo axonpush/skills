@@ -1,61 +1,52 @@
 ---
 name: ts-google-adk
-description: Wire axonpush tracing into a TypeScript project using the Google AI Development Kit (ADK). Use when the user wants agent, model, and tool lifecycle events from an ADK agent.
+description: Trace a Google Agent Development Kit app in TypeScript (`@google/adk`, `LlmAgent`) with axonpush using `axonPushADKCallbacks`, wired into the agent's before and after agent, model and tool callbacks. Records agent runs, Gemini model calls with contents, system instructions, output and token usage, and tool calls with arguments and results. Use when a TypeScript project imports `@google/adk`.
 ---
 
-## Reference (live)
+# axonpush + Google ADK (TypeScript)
 
-Before applying this integration, fetch the latest README from the `axonpush/sdks` monorepo to capture any recent API changes:
+Docs: https://docs.axonpush.xyz/sdk-ts/integrations/google-adk/
 
-- Python skills: `https://raw.githubusercontent.com/axonpush/sdks/master/packages/python/README.md`
-- TypeScript skills: `https://raw.githubusercontent.com/axonpush/sdks/master/packages/typescript/README.md`
+## Install and configure
 
-Use the section relevant to this framework. If the fetch fails (offline, rate-limited), use the static reference code below as a fallback.
+`npm install @axonpush/sdk @google/adk`.
 
-# axonpush + Google ADK Integration
+Environment (git-ignored env file): `AXONPUSH_API_KEY` (a key with `events:publish`; see `axonpush-integrate` for the claim-link flow), `AXONPUSH_CHANNEL_ID` (the default channel works; `apps_list` then `channels_list`, or the dashboard) and, for self-host only, `AXONPUSH_BASE_URL`. `new AxonPush()` reads them. No tenant id is needed: the key names its organisation.
 
-Integrate axonpush tracing into a project using the Google AI Development Kit.
+## Wire it
 
-## What gets added
+`axonPushADKCallbacks` returns six plain functions (`beforeAgent(agent)`, `afterAgent(agent, output)`, `beforeModel(model, request)`, `afterModel(model, response)`, `beforeTool(tool, args)`, `afterTool(tool, result)`). ADK's `LlmAgent` takes `beforeAgentCallback`, `afterAgentCallback`, `beforeModelCallback`, `afterModelCallback`, `beforeToolCallback` and `afterToolCallback` with object parameters, so adapt them and return `undefined` so ADK continues normally:
 
-- `axonPushADKCallbacks` with agent, model, and tool lifecycle callbacks
-- Events: `agent.start`, `agent.end`, `llm.start`, `llm.end`, `tool.*.start`, `tool.*.end`
-
-## Reference Code
-
-```typescript
+```ts
+import { LlmAgent } from "@google/adk";
 import { AxonPush } from "@axonpush/sdk";
 import { axonPushADKCallbacks } from "@axonpush/sdk/integrations/google-adk";
 
-const axonpush = new AxonPush({
-  apiKey: process.env.AXONPUSH_API_KEY!,
-  tenantId: process.env.AXONPUSH_TENANT_ID!,
-  baseUrl: process.env.AXONPUSH_BASE_URL,
-});
+const axonpush = new AxonPush();
+const model = "gemini-2.5-flash";
 
-const callbacks = axonPushADKCallbacks({
-  client: axonpush,
-  channelId: process.env.AXONPUSH_CHANNEL_ID,
-  agentId: "google-adk",
-});
-
-// Register callbacks on your ADK agent:
-// callbacks.beforeAgent(agent);
-// callbacks.afterAgent(agent, output);
-// callbacks.beforeModel(model, params);
-// callbacks.afterModel(model, response);
-// callbacks.beforeTool(tool, input);
-// callbacks.afterTool(tool, output);
+export function buildAgent() {
+  const ap = axonPushADKCallbacks({ client: axonpush, channelId: process.env.AXONPUSH_CHANNEL_ID!, agentId: "adk-agent" });
+  return new LlmAgent({
+    name: "assistant",
+    model,
+    instruction: "You are a helpful assistant.",
+    beforeAgentCallback: (context) => { ap.beforeAgent({ name: context.agentName }); return undefined; },
+    afterAgentCallback: (context) => { ap.afterAgent({ name: context.agentName }, undefined); return undefined; },
+    beforeModelCallback: ({ request }) => { ap.beforeModel({ name: request.model ?? model }, request); return undefined; },
+    afterModelCallback: ({ response }) => { ap.afterModel({ name: model }, response); return undefined; },
+    beforeToolCallback: ({ tool, args }) => { ap.beforeTool(tool, args); return undefined; },
+    afterToolCallback: ({ tool, response }) => { ap.afterTool(tool, response); return undefined; },
+  });
+}
 ```
 
-## Steps
+If the agent already has callbacks, call the axonpush function first inside the existing callback and keep its return value. The callback bundle fixes its trace when created (adopting the active OpenTelemetry trace when there is one), so build the agent, or at least the bundle, per request if each request should be its own trace. ADK's callback surface is still changing; check the installed `@google/adk` types before wiring.
 
-1. Install `@axonpush/sdk` with the project's package manager, e.g. `npm install @axonpush/sdk` (or the `pnpm add`/`bun add`/`yarn add` equivalent)
-2. Add AXONPUSH_API_KEY, AXONPUSH_TENANT_ID, AXONPUSH_BASE_URL, AXONPUSH_CHANNEL_ID to .env
-3. Find the main file where the ADK agent is configured
-4. Add imports and create the callbacks
-5. Register the callbacks at the appropriate lifecycle points
+## What gets recorded
 
-## Fail-Open
+`agent.start` / `agent.end`, `llm.start` (contents, system instruction, tool definitions) / `llm.end` (output, finish reason, model version, token usage), and `tool.<name>.start` / `tool.<name>.end` with arguments and results. Content is sent in full; only credentials and `redactKeys` are masked. Events are published as they happen; there is nothing to flush.
 
-The SDK is fail-open by default (`failOpen: true`). If axonpush is unreachable, callbacks are silently suppressed.
+## Verify
+
+Run the agent once, then `traces_list` with `agent=adk-agent` and `traces_get`.

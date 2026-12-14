@@ -1,61 +1,89 @@
 ---
 name: ts-custom
-description: Send business observations and profile traits from a TypeScript/Node project to an axonpush workspace with `observe()` and `identify()`. Use for committed state transitions, joins, waits and outcomes that no framework integration captures, or when no supported framework applies.
+description: Trace a TypeScript or Node.js agent that has no supported framework integration (its own agent loop, or direct calls to OpenAI, Gemini, Bedrock, Mistral or a local model) with axonpush's OpenTelemetry-native `@axonpush/sdk/telemetry`, recording each model and tool call as a standard gen_ai span with content and token usage. Also covers `events.publish` for one-off agent events. Use when JS/TS code calls a model directly and no other axonpush skill fits.
 ---
 
-## Reference (live)
+# Trace custom TypeScript agent code
 
-Before applying this integration, fetch the latest SDK README to capture recent API changes:
+Docs: https://docs.axonpush.xyz/sdk-ts/telemetry/
 
-- `https://raw.githubusercontent.com/axonpush/sdks/master/packages/typescript/README.md`
+`@axonpush/sdk/telemetry` reuses the app's OpenTelemetry provider (or creates one), adds a batch processor and exports standard OTLP to `{AXONPUSH_BASE_URL}/v1/traces`, using the GenAI semantic conventions.
 
-If the fetch fails, use the reference code below.
+Do not double-instrument: if a framework integration or an OpenTelemetry instrumentation library already records a model call, do not also wrap it.
 
-# TypeScript observations
+## Install and configure
 
-`observe()` sends a metadata-only observation to a workspace. The workspace spec decides what it means: each entity whose type appears in `refs` and has a rule matching the event stores its declared fields from `attributes`, then applies the rule's `set` literals. `identify()` attaches profile traits (names, plans) to an entity.
+```bash
+npm install @axonpush/sdk @opentelemetry/api @opentelemetry/sdk-trace-base @opentelemetry/sdk-trace-node @opentelemetry/exporter-trace-otlp-http @opentelemetry/resources
+```
 
-The event names, ref types and attribute keys must exist in the workspace spec. Undeclared attribute keys are dropped and listed in the report's `dropped`. Build or extend the spec first with `axonpush-integrate` or `axonpush-tailor-dashboard`.
+Environment: `AXONPUSH_API_KEY` (a key with `events:publish`), optional `AXONPUSH_BASE_URL` (self-host), `AXONPUSH_CHANNEL_ID` (optional: without it, spans land in the app's `otlp-traces` channel). No tenant id is needed.
 
-## Reference code
+## Configure once at startup
 
-```typescript
+```ts
+import { configureTelemetry } from "@axonpush/sdk/telemetry";
+
+export const telemetry = await configureTelemetry({ serviceName: "my-agent", environment: "prod" });
+export const tracer = telemetry.tracer();
+```
+
+Options: `baseUrl`, `apiKey`, `channelId`, `serviceName`, `environment`, `serviceVersion`, `tracerProvider`, `client`, `redactKeys`. It returns `{ flush, shutdown, tracer }`.
+
+## Wrap each model call
+
+```ts
+import { genaiSpan, recordGenaiContent, recordGenaiResponse } from "@axonpush/sdk/telemetry";
+
+const span = genaiSpan(tracer, { operation: "chat", requestModel: "gpt-4o", system: "openai", agentName: "support-agent" });
+try {
+  const response = await openai.chat.completions.create({ model: "gpt-4o", messages, tools });
+  recordGenaiResponse(span, {
+    responseModel: response.model,
+    finishReasons: response.choices.map((c) => c.finish_reason),
+    inputTokens: response.usage?.prompt_tokens,
+    outputTokens: response.usage?.completion_tokens,
+  });
+  recordGenaiContent(span, {
+    inputMessages: messages,
+    outputMessages: [response.choices[0].message],
+    toolDefinitions: tools,
+    handle: telemetry,
+  });
+} finally {
+  span.end();
+}
+```
+
+You own the span lifecycle: always `span.end()` in `finally`. `genaiSpan` sets `gen_ai.operation.name`, `gen_ai.request.model`, `gen_ai.provider.name` (from `system`) and `gen_ai.agent.name`. `recordGenaiResponse` also takes `reasoningTokens`, `cacheReadTokens` and `cacheWriteTokens`. Map the provider's response fields to these options; the example uses the OpenAI client.
+
+`genaiSpan` does not make the span active. To nest tool and model spans under one agent run span, use the OpenTelemetry API's `tracer.startActiveSpan("invoke_agent support-agent", async (run) => { ... run.end(); })`, set `gen_ai.operation.name` to `invoke_agent` on it, and record each tool call as a child span with `gen_ai.operation.name` `execute_tool`, `gen_ai.tool.name`, and `recordGenaiContent(span, { toolCallArguments, toolCallResult })`.
+
+## Content
+
+Content is recorded in full. Only credentials (secret-named keys, Bearer tokens, JWTs, `ak_` keys, private keys, secret URL query values) and `redactKeys` are masked. Ask the user before recording fields that hold personal data they do not want stored.
+
+## Flush
+
+`await telemetry.flush()` at the end of each serverless invocation; `await telemetry.shutdown()` on exit.
+
+## One-off events
+
+For a discrete agent event that is not a span, publish to the events API; it joins the active OpenTelemetry trace:
+
+```ts
 import { AxonPush } from "@axonpush/sdk";
 
-const axonpush = new AxonPush(); // reads AXONPUSH_API_KEY, AXONPUSH_BASE_URL and AXONPUSH_ENVIRONMENT
-const workspace = process.env.AXONPUSH_WORKSPACE_ID!;
-
-await axonpush.observe(workspace, {
-  event: "ticket.solved",
-  refs: { ticket: ticket.id, agent: agent.id },
-  attributes: { status: "solved", handle_ms: handleMs },
-  sourceEventId: `ticket:${ticket.id}:rev:${ticket.revision}`,
-});
-
-await axonpush.identify(workspace, {
-  entity: "customer",
-  id: customer.id,
-  traits: { display_name: customer.name, plan: null },
+const client = new AxonPush();
+await client.events.publish({
+  identifier: "refund.decided",
+  payload: { amount: 40, reason: "duplicate charge" },
+  channelId: process.env.AXONPUSH_CHANNEL_ID!,
+  agentName: "support-agent",
+  eventType: "agent.message",
 });
 ```
 
-`observe` also takes `occurredAt`, `traceId`, `spanId`, `environment`, `snapshot` and `source` (`{ ref, revision }`), and accepts an array, sent in batches of 100. `identify` merges traits restricted to the entity's `profile` keys, and `null` deletes a trait. `group` is the same call, for company-like entities.
+## Verify
 
-## Steps
-
-1. Install `@axonpush/sdk` with the project's package manager (`npm install @axonpush/sdk`, or the `pnpm`, `bun` or `yarn` equivalent). If the installed version has no `observe` method, build the package from `axonpush/sdks` (`packages/typescript`, `dev` branch) or post to `POST /workspaces/{workspaceId}/observations` with the `x-axonpush-api-key` header.
-2. Make sure `AXONPUSH_API_KEY`, `AXONPUSH_BASE_URL`, `AXONPUSH_WORKSPACE_ID` and `AXONPUSH_ENVIRONMENT` are in the app's git-ignored env file. `workspaces_connect` returns them; do not ask the user to copy keys.
-3. Create the client once at module level.
-4. Call `observe` where each declared transition is committed, after the transaction commits, and `identify` where profile data changes.
-5. Send one test observation and confirm it in `workspaces_catalog` or `activity_timeline`.
-
-## Rules
-
-- Metadata only: opaque ids, bounded enum values, numbers, durations and timestamps. Never send prompts, model output, message bodies, tool arguments or results, documents, credentials, full URLs or raw exception text. Personal values belong only in attributes declared `personal: true`.
-- Reuse a stable `sourceEventId` when the same fact may be retried, and pass the original `occurredAt` when sending late, so duplicates and late deliveries do not distort state.
-- Use `snapshot: true` when seeding current state from existing records. Snapshots update state without counting as activity or funnel progress.
-- Never call axonpush inside a business transaction, and never let a failed export change the response. For must-not-lose transitions, send from an outbox or background worker with retries.
-
-## Fail-open
-
-The SDK is fail-open by default (`failOpen: true`). If axonpush is unreachable, `observe` and `identify` resolve to `null` instead of throwing, so the application keeps working.
+Run one request, then `traces_list` with `agent=support-agent` and `traces_get`; `spans_list` with `kind: "model"` should show the model, token counts and messages.
