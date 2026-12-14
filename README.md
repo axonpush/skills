@@ -1,21 +1,16 @@
 # axonpush skills
 
-Workflow verification and business observability, set up with your coding agent.
+AI agent tracing and LLM observability on OpenTelemetry, set up by your coding agent.
 
-Define one customer commitment, generate typed hooks and check its outcome against evidence from your own systems. Start with an AI booking request and its actual appointment record when that fits your application. Repository-owned YAML, Zod and Effect contracts use the same deterministic Go verifier locally and on the server. Your application keeps provider credentials and performs business actions.
+These skills teach a coding agent (Claude Code, Cursor, Codex and others) to add axonpush to an application: read the repository, wire the matching SDK integration or point the existing OpenTelemetry exporter at axonpush, get a publish key without copying secrets, and confirm the first trace over the axonpush MCP. Every model call, tool call and hand-off a run makes lands on one trace, in full.
 
-Existing business profiles, activity views, Nova Hiring Room integrations, OpenTelemetry and error investigation remain available. The integration skill includes a separate business-observability path.
+From there the same agent can:
 
-The flow these skills follow:
+1. Turn chosen runs into de-identified, versioned training datasets you own, with lineage back to the source traces (`axonpush-datasets`).
+2. Check an agent's claimed results (a refund issued, a booking made) against your own system of record and alert on mismatches (`axonpush-outcome-checks`).
+3. Build dashboards and alerts that fit the app (`axonpush-tailor-dashboard`), and debug failed or costly runs from the code (`axonpush-investigate`).
 
-1. Connect the axonpush MCP (OAuth, no keys to copy).
-2. Resolve a workspace/development environment and call `workflows_describe` for questions, exact tool names and a synthetic example.
-3. Define the promise, authoritative record, stable case ID and timing. Generate hooks and test satisfied, missing-record and unavailable-source fixtures.
-4. Publish the reviewed definition and explicitly activate its version for the selected environment.
-5. `workspaces_connect` returns a claim link for the signed-in user to save secrets locally. Bind the source to that connection's publisher ID.
-6. Implement reliable post-commit fact publication and reconciliation, then inspect an evaluated case. A receipt or registered source is not verification.
-
-These tools require a server/SDK release that includes workflow verification; check the connected server and installed package capabilities first. If MCP authentication fails, report it once and use local fixtures while the connection is resolved.
+Tracing is passive: the skills never reroute model calls or change prompts, responses or side effects, and the SDKs fail open.
 
 ## Install
 
@@ -35,36 +30,38 @@ npx skills add axonpush/skills
 
 ## Usage
 
-Connect the MCP first:
+Connect the MCP first (OAuth, no keys to copy):
 
 ```
 claude mcp add --transport http axonpush https://api.axonpush.xyz/mcp
 ```
 
 Then ask your agent to run `/axonpush-integrate` (or, in chat-style hosts,
-"run the axonpush-integrate skill"). Run `/axonpush-tailor-dashboard` later to
-reshape the workspace as the app grows, and `/axonpush-investigate` to debug a
-failed run or a stuck entity from the code. Framework sub-skills can be invoked
-directly, for example `/axonpush-langchain`.
+"run the axonpush-integrate skill"). Framework and logging sub-skills can be
+invoked directly, for example `/axonpush-langchain`.
 
-## Sub-skills
+## Skills
 
 | Skill | Purpose |
 | --- | --- |
-| `axonpush-integrate` | Workflow-first setup: guided questions, deterministic hooks/tests, definition activation, source binding and evaluated cases. Optional business-observability setup is preserved. |
-| `axonpush-tailor-dashboard` | Revise the workspace spec through the shared draft and activate a new revision. |
-| `axonpush-investigate` | Investigate a failed or slow run, or a stuck entity, from issue, trace and workspace evidence. |
-| `axonpush-compliance` | Add declared tasks, reported decisions, policy outcomes and notice delivery using a compatible SDK. |
-| `custom`, `ts-custom` | `observe` and `identify` calls for business state and profiles. |
-| `otel-python`, `otel-ts`, `dotnet-otel` | Export spans from an existing OpenTelemetry setup. |
-| `langchain`, `deepagents`, `crewai`, `anthropic`, `openai-agents`, `ts-*`, `dotnet-semantic-kernel` | Model and tool span metadata from agent frameworks, without changing routing. |
-| `logging`, `loguru`, `structlog`, `pino`, `winston`, `console` | Forward structured diagnostics. |
+| `axonpush-integrate` | Tracing setup: detect the stack, pick the integration or OTLP path, get a key through a claim link, verify the first trace. |
+| `axonpush-datasets` | Curate traced runs into versioned datasets and hand off to the dataset export wizard. |
+| `axonpush-outcome-checks` | Check claimed agent outcomes against the system of record: contract, local tests, runtime connection, preview and apply. |
+| `axonpush-tailor-dashboard` | SQL panel dashboards and alert rules over spans, logs and events; workspace activity views. |
+| `axonpush-investigate` | Investigate a failed, slow or costly run, a recurring error or a stuck entity from trace evidence. |
+| `axonpush-compliance` | Record declared tasks, human decisions, policy outcomes and notices with the SDK evidence recorders. |
+| `otel-python`, `otel-ts`, `dotnet-otel` | Send existing OpenTelemetry over OTLP, or add GenAI spans with the SDK telemetry modules. |
+| `langchain`, `deepagents`, `crewai`, `openai-agents`, `anthropic` | Python framework integrations. |
+| `ts-langchain`, `ts-langgraph`, `ts-openai-agents`, `ts-anthropic`, `ts-vercel-ai`, `ts-llamaindex`, `ts-mastra`, `ts-google-adk` | TypeScript framework integrations. |
+| `dotnet-semantic-kernel`, `dotnet-agents` | .NET: Semantic Kernel telemetry, and agent runs, model and tool calls with `client.Agents`. |
+| `custom`, `ts-custom` | Trace custom agent loops and direct model calls with GenAI spans. |
+| `logging`, `loguru`, `structlog`, `print-capture`, `pino`, `winston`, `console`, `dotnet-logging` | Logs on the same trace as the run. |
 | `sentry` | Point an existing Sentry SDK at axonpush. |
 
-Framework skills read the matching SDK README from `axonpush/sdks`
-(`packages/python`, `packages/typescript`, `packages/dotnet`; published as
-`axonpush` on PyPI, `@axonpush/sdk` on npm and `AxonPush.*` on NuGet). The code
-in each `SKILL.md` is the offline fallback.
+Skills follow the current SDK source in [axonpush/sdks](https://github.com/axonpush/sdks)
+(`axonpush` on PyPI, `@axonpush/sdk` on npm, `AxonPush`, `AxonPush.Otel` and
+`AxonPush.SemanticKernel` on NuGet) and the docs at https://docs.axonpush.xyz.
+Where a feature is newer than the published package, the skill says so.
 
 ## Local development
 
@@ -80,12 +77,15 @@ claude
 npx skills add ~/gits/axonpush-skills
 ```
 
-CI runs `shellcheck` against the helpers and lints SKILL.md frontmatter
-with `yq`. To replicate locally:
+CI runs `shellcheck` against the helpers and checks that every SKILL.md
+has YAML frontmatter with a `name` matching its directory and a
+`description`. To replicate locally:
 
 ```bash
 shellcheck skills/axonpush-integrate/helpers/*.sh
-find skills -name SKILL.md -exec yq e '.name, .description' {} \;
+for f in skills/*/SKILL.md; do
+  awk '/^---/{n++; next} n==1' "$f" | python3 -c 'import sys, yaml; d = yaml.safe_load(sys.stdin); assert d["name"] and d["description"]' || echo "bad: $f"
+done
 ```
 
 ## License

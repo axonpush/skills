@@ -4,6 +4,68 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [SemVer](https://semver.org/).
 
+## [0.0.11] – 2026-12-14
+
+### Changed
+
+- Repositioned the plugin around AI agent tracing and LLM observability on
+  OpenTelemetry. `axonpush-integrate` now detects the stack, wires a framework
+  integration, the SDK telemetry module or a stock OTLP exporter, gets a key
+  through a claim link and verifies the first trace with `traces_list` and
+  `spans_list`. Business activity (`observe`/`identify`) moved to an optional
+  reference.
+- Workflow verification became the separate `axonpush-outcome-checks` skill,
+  following the current flow: local `axonpush workflow` tests,
+  `workspaces_connect` with a workflow runtime, `workflows_previewDeployment`
+  and `workflows_applyDeployment`, then an evaluated case.
+- `axonpush-tailor-dashboard` builds SQL panel dashboards (`events_fields`,
+  `events_query`, `dashboards_validate`, `dashboards_create`) and alert rules;
+  workspace activity views moved to a reference.
+- `axonpush-investigate` uses the current MCP tools (`spans_list`,
+  `insights_*`, `events_query`, `traces_related`, `traces_causality`,
+  `conversations_get`, `ingest_outcomes`).
+- `custom` and `ts-custom` trace custom agent loops with the SDK telemetry
+  modules (`genai_span` / `genaiSpan`) and `events.publish` with `agent_name`.
+- `otel-python`, `otel-ts` and `dotnet-otel` recommend the SDK telemetry
+  modules or the stock OTLP exporter over the legacy span exporter, and
+  document current OTLP routing (default `otlp-traces` / `otlp-logs` channels,
+  no 400 for keys without an app).
+- Fixed wrong APIs in `loguru` (`create_axonpush_loguru_sink`), `structlog`
+  (`axonpush_structlog_processor`), `pino` (`createAxonPushPinoStream`),
+  `winston` (`createAxonPushWinstonTransport`) and `console`
+  (`setupConsoleCapture`).
+- `ts-mastra` uses `AxonPushMastraExporter` with Mastra 1.x observability.
+  `ts-openai-agents` attaches hooks through `Runner` events and
+  `ts-google-adk` maps the callbacks onto `LlmAgent`'s callback options, both
+  checked against the current framework types.
+- `dotnet-semantic-kernel` dropped the removed `enableSensitiveData` option.
+- Dropped `AXONPUSH_TENANT_ID` from setup: API keys name their organisation.
+  Documented the default app, channel and environments.
+- Sentry coverage now lists spans, logs, crons, sessions and feedback, with
+  replays and profiles unsupported.
+
+### Added
+
+- `axonpush-datasets`: curate traced runs with `datasets_addFromSpans` and hand
+  off to the dataset export wizard.
+- `print-capture`, `dotnet-logging` (`ILogger` provider) and `dotnet-agents`
+  (`client.Agents`).
+- `helpers/api.sh` gained `list-traces`; `publish-event` falls back to the
+  default channel.
+
+### Fixed
+
+- `helpers/login.sh` sends a random `state` and rejects callbacks without it.
+- `helpers/api.sh` no longer requires a tenant id or a five-character name.
+- `helpers/detect.sh` detects .NET projects, `@google/adk` and Python
+  OpenTelemetry under the right skill names, and stops guessing Python for
+  empty directories.
+
+### Removed
+
+- Remaining LLM gateway and workflow-verification-first guidance, and the
+  fetch of SDK READMEs from the `master` branch.
+
 ## [0.0.10] – 2026-11-23
 
 ### Changed

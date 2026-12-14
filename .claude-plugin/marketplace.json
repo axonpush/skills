@@ -6,7 +6,7 @@
     "url": "https://axonpush.xyz"
   },
   "metadata": {
-    "description": "Workflow verification and business observability, with guided setup through your coding agent."
+    "description": "AI agent tracing and LLM observability, set up through your coding agent."
   },
   "plugins": [
     {
@@ -15,32 +15,34 @@
         "source": "github",
         "repo": "axonpush/skills"
       },
-      "version": "0.0.10",
-      "description": "Define one business commitment, generate deterministic integration hooks and verify outcomes against supplied evidence. Includes guided MCP setup and optional business observability.",
+      "version": "0.0.11",
+      "description": "Trace AI agents and LLM calls with axonpush over OpenTelemetry. Guided MCP setup wires the integration and verifies the first trace; follow-on skills cover datasets, outcome checks, dashboards, alerts and investigation.",
       "category": "observability",
       "keywords": [
         "axonpush",
-        "workflow-verification",
-        "booking-reconciliation",
-        "observability",
         "tracing",
-        "analytics",
-        "dashboards",
+        "llm-observability",
+        "opentelemetry",
+        "otlp",
         "ai-agents",
+        "datasets",
+        "fine-tuning",
+        "outcome-checks",
+        "dashboards",
+        "alerts",
+        "mcp",
         "langchain",
+        "langgraph",
         "crewai",
-        "anthropic",
         "openai-agents",
+        "anthropic",
         "vercel-ai",
         "mastra",
-        "opentelemetry",
+        "llamaindex",
+        "google-adk",
+        "semantic-kernel",
         "sentry",
-        "otlp",
-        "agent-operations",
-        "workspaces",
-        "lifecycle",
-        "mcp",
-        "profiles"
+        "logging"
       ]
     }
   ]

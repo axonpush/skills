@@ -1,7 +1,7 @@
 {
   "name": "axonpush",
-  "version": "0.0.10",
-  "description": "Verify AI business workflows against evidence from your systems. Guided MCP setup helps define one commitment, generate hooks, test with the deterministic verifier and inspect evaluated cases. Existing Nova and business observability remain available.",
+  "version": "0.0.11",
+  "description": "AI agent tracing and LLM observability on OpenTelemetry, set up by your coding agent. Wires the right SDK integration or OTLP exporter, confirms the first trace over MCP, then builds datasets from good runs, outcome checks, dashboards and alerts.",
   "author": {
     "name": "axonpush",
     "url": "https://axonpush.xyz"
@@ -14,26 +14,28 @@
   "license": "MIT",
   "keywords": [
     "axonpush",
-    "workflow-verification",
-    "booking-reconciliation",
-    "observability",
     "tracing",
-    "analytics",
-    "dashboards",
+    "llm-observability",
+    "opentelemetry",
+    "otlp",
     "ai-agents",
+    "datasets",
+    "fine-tuning",
+    "outcome-checks",
+    "dashboards",
+    "alerts",
+    "mcp",
     "langchain",
+    "langgraph",
     "crewai",
     "openai-agents",
     "anthropic",
     "vercel-ai",
     "mastra",
-    "opentelemetry",
+    "llamaindex",
+    "google-adk",
+    "semantic-kernel",
     "sentry",
-    "otlp",
-    "agent-operations",
-    "workspaces",
-    "lifecycle",
-    "mcp",
-    "profiles"
+    "logging"
   ]
 }
