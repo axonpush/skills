@@ -37,7 +37,7 @@ Add it to the existing provider's `BatchSpanProcessor` (or `spanProcessors` in `
 Use this when the service also makes model calls you want recorded as GenAI spans with content and tokens.
 
 ```bash
-npm install @axonpush/sdk @opentelemetry/api @opentelemetry/sdk-trace-base @opentelemetry/sdk-trace-node @opentelemetry/exporter-trace-otlp-http @opentelemetry/resources
+npm install @axonpush/sdk @opentelemetry/api @opentelemetry/sdk-trace-base @opentelemetry/sdk-trace-node "@opentelemetry/exporter-trace-otlp-http@^0.223" "@opentelemetry/resources@^2"
 ```
 
 ```ts

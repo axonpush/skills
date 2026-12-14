@@ -14,7 +14,7 @@ Do not double-instrument: if a framework integration or an OpenTelemetry instrum
 ## Install and configure
 
 ```bash
-npm install @axonpush/sdk @opentelemetry/api @opentelemetry/sdk-trace-base @opentelemetry/sdk-trace-node @opentelemetry/exporter-trace-otlp-http @opentelemetry/resources
+npm install @axonpush/sdk @opentelemetry/api @opentelemetry/sdk-trace-base @opentelemetry/sdk-trace-node "@opentelemetry/exporter-trace-otlp-http@^0.223" "@opentelemetry/resources@^2"
 ```
 
 Environment: `AXONPUSH_API_KEY` (a key with `events:publish`), optional `AXONPUSH_BASE_URL` (self-host), `AXONPUSH_CHANNEL_ID` (optional: without it, spans land in the app's `otlp-traces` channel). No tenant id is needed.

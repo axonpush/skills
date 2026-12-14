@@ -30,10 +30,12 @@ import sentry_sdk
 sentry_sdk.init(
     dsn=os.environ["SENTRY_DSN"],
     environment=os.environ.get("AXONPUSH_ENVIRONMENT"),
-    send_default_pii=False,
+    data_collection={"user_info": False},
     # keep the project's existing options here
 )
 ```
+
+`data_collection` needs `sentry-sdk` 2.78 or later (3.x included). On an older 2.x, use `send_default_pii=False` instead.
 
 TypeScript, existing `@sentry/node` (or another Sentry package):
 
@@ -54,7 +56,7 @@ If the project already sends to its own Sentry and should keep doing so, ask the
 
 ## Filter at the source
 
-`send_default_pii=False` alone is not enough. Use the SDK's `before_send` / `beforeSend` and breadcrumb hooks so exception messages, request bodies, headers, query strings, user details and attachments never contain prompts, message content, documents, contact details or credentials. Server-side redaction is a second layer, not permission to send content.
+Turning off user data collection alone is not enough. Use the SDK's `before_send` / `beforeSend` and breadcrumb hooks so exception messages, request bodies, headers, query strings, user details and attachments never contain prompts, message content, documents, contact details or credentials. Server-side redaction is a second layer, not permission to send content.
 
 ## Coverage
 

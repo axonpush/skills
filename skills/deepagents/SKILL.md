@@ -26,7 +26,11 @@ from axonpush.integrations.deepagents import AxonPushDeepAgentHandler
 
 axonpush_client = AxonPush()
 
-agent = create_deep_agent(tools=[my_tool], system_prompt="You are a research assistant.")
+agent = create_deep_agent(
+    model="anthropic:claude-sonnet-5-5",
+    tools=[my_tool],
+    system_prompt="You are a research assistant.",
+)
 
 
 def run(question: str):
