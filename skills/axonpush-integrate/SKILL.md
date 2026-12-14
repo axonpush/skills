@@ -1,135 +1,85 @@
 ---
 name: axonpush-integrate
-description: Set up AxonPush workflow verification in an application. Define one business commitment, generate hooks, test evidence with the deterministic verifier, and configure a development deployment over MCP. Also supports optional business observability and existing Nova integrations.
+description: Set up axonpush tracing for an AI agent or LLM application. Connects the axonpush MCP, reads the repository, adds the matching SDK integration or points the existing OpenTelemetry exporter at axonpush, gets a publish key through a claim link, and confirms a first trace. Use when the user says "add axonpush", "trace my agents", "set up LLM observability" or "send my OpenTelemetry to axonpush". Hands off to the datasets, outcome-check, Sentry and dashboard skills afterwards.
 ---
 
-# Integrate AxonPush
+# Integrate axonpush
 
-Help the user verify one business commitment against supplied evidence. Start
-with accepted booking requests and actual appointment records when that fits
-the application. Keep the user's workflow and domain; booking is an example.
-AxonPush observes execution. The application performs business actions.
+axonpush is AI agent tracing and LLM observability built on OpenTelemetry. Every model call, tool call and hand-off a run makes is recorded on one trace, in full (prompts, responses, tool arguments and results, token use and cost). From there the user can turn chosen runs into de-identified training datasets they own (`axonpush-datasets`) and check an agent's claimed results against their own system of record (`axonpush-outcome-checks`).
 
-When the user also wants agents to propose changes, inspect the action section
-of the published contract. Ask which changes need human review and which
-external record confirms completion. For a development example, run
-`axonpush workflow init --template booking-reschedule --out booking-demo`.
-Generate the typed handlers and run the package's routine, review, mismatch
-and unavailable scenarios. Use a customer-side worker with a bound
-`workflows:execute` key. Keep proposal credentials separate. Discover eligible
-actions with `workflows_actions` and submit an authorized proposal with
-`workflows_proposeAction` using a stable request ID. Direct a human reviewer
-to Needs attention for a gated action. Inspect the execution receipt and
-independent lookup on that same case. See the workflow actions quickstart at
-https://docs.axonpush.xyz/workflows-actions.
+Tracing is passive. Never reroute model calls, add blocking or approval steps, or change prompts, auth, responses or side effects to integrate it. The SDKs are fail-open: if axonpush is unreachable, the application keeps working.
 
-For a request specifically about tracing, profiles, business dashboards or an
-existing Nova workspace, use [business observability](references/observability.md).
-Its draft activation is separate from workflow-definition activation. Preserve
-existing telemetry and workspace specifications during workflow setup.
+## 1. Connect the axonpush MCP
 
-## Discover the application and connection
+Use the axonpush MCP for every account step below. If its tools (`traces_list` and friends) are not available, ask the user to connect it:
 
-Inspect the repository's language, dependencies, workflow code, committed state
-transitions and reliable publication path. Reuse existing instrumentation and
-connections. Do not change model routing or business behavior for this setup.
+```bash
+claude mcp add --transport http axonpush https://api.axonpush.xyz/mcp
+```
 
-If MCP is available, discover its permitted tools. Resolve the intended workspace
-with `workspaces_list` and an explicit development environment with
-`environments_list`. Adopt the pending workspace from dashboard onboarding when
-it is the intended application. Use the actual schemas to create an app/workspace
-only when needed; never guess IDs or overwrite existing specifications.
+The first call opens an OAuth consent page. Other clients take `{"mcpServers": {"axonpush": {"url": "https://api.axonpush.xyz/mcp"}}}`; a self-hosted install uses its own API host. A client without OAuth (CI) can send an API key in `X-API-Key`. Tool names are operation ids with `.` replaced by `_`, and a client only sees the tools its role or key scopes allow, so check `tools/list` instead of assuming. If authorisation fails, report it once and continue with the fallback at the end of this file; do not loop browser sign-in or invent tool results.
 
-Call `workflows_describe` with `workspaceId` and `environment`. Follow its guide,
-schemas and compiler version over stale examples in this skill. It is read-only:
-it returns questions, exact tool names and a synthetic contract/fixture, not a
-configured integration. Read existing definitions and activations first.
+## 2. Read the repository
 
-When MCP is absent, offer a deliberate connection to the user's server `/mcp`
-endpoint or continue with local contract authoring/testing using the docs. A
-failed authorization should be reported once; do not loop browser sign-in,
-invent successful calls or claim the hosted deployment is configured.
+Run `helpers/detect.sh <dir>` for a first pass (language, package manager, agent frameworks, log libraries, model provider clients, OpenTelemetry, Sentry, .NET projects). It is a hint, not proof of coverage. Then read the code for:
 
-## Ask useful questions
+- agent entry points: request handlers, workers, CLIs and scheduled jobs that start a run
+- which framework or raw provider client makes each model call
+- an existing OpenTelemetry `TracerProvider` or exporter, Sentry init, and the logging library
+- service boundaries a run crosses (HTTP, queues), where `traceparent` must propagate
+- monorepos: inventory every service and language before picking paths
 
-Infer answers from code, then ask at most two unresolved questions at a time:
+## 3. Pick one path per service
 
-- What customer commitment and client deployment should we verify first?
-- Which authoritative record proves completion, and can customer code read it?
-- Which stable request/case ID joins attempts, retries and records?
-- What deadline, grace and reconciliation coverage make missing evidence meaningful?
-- Which existing language and YAML/Zod/Effect authoring approach fits this codebase?
+| What the service has | Use |
+| --- | --- |
+| OpenTelemetry already exporting | `otel-python`, `otel-ts` or `dotnet-otel`: point OTLP at axonpush, usually no code |
+| LangChain or LangGraph (Python) | `langchain` (`deepagents` for `create_deep_agent`) |
+| CrewAI, OpenAI Agents SDK, Anthropic SDK (Python) | `crewai`, `openai-agents`, `anthropic` |
+| LangChain.js, LangGraph.js, OpenAI Agents JS, Anthropic, Vercel AI SDK, LlamaIndex.TS, Mastra, Google ADK | `ts-langchain`, `ts-langgraph`, `ts-openai-agents`, `ts-anthropic`, `ts-vercel-ai`, `ts-llamaindex`, `ts-mastra`, `ts-google-adk` |
+| Semantic Kernel (.NET) | `dotnet-semantic-kernel` |
+| Own agent loop or a provider client with no integration | `custom` (Python), `ts-custom` (TypeScript), `dotnet-agents` (.NET) |
+| Logs worth keeping next to traces | `logging`, `loguru`, `structlog`, `print-capture`, `pino`, `winston`, `console`, `dotnet-logging` |
+| Sentry SDK already initialised | `sentry` |
 
-Clarify cancellations/rescheduling and distinct duplicate records. A transcript
-or successful function call alone does not establish a persisted provider record.
-Prefer opaque IDs and bounded fields; avoid raw conversations and unnecessary
-personal information. Keep provider credentials in the customer's application.
+Record each model call once. If a framework integration already covers a call, do not also wrap it in a GenAI span or a second integration. Do not add Sentry or OpenTelemetry to a project just for axonpush when an integration fits.
 
-## Attribute work to the authenticated customer
+## 4. Get a key without copying secrets
 
-Inspect the application's authentication boundary and stable customer/account IDs.
-Keep profile `identify()` updates separate from request context. Use TypeScript
-`withContext`, Python `with_context` or .NET `BeginContext` with explicit subjects,
-workspace/environment and declared per-event reference mappings. Capture the
-allowlisted context when enqueueing work and restore it in the worker. Do not
-use the user ID as a case ID, trust arbitrary customer headers as authentication,
-or treat customer attribution as permission to approve actions. Generate hooks
-that publish through the scoped publisher and preserve the same verifier.
-Validate with two concurrent synthetic customers and a queued job in development.
-See https://docs.axonpush.xyz/customer-attribution; inspect the installed SDK
-version before using new helpers. Never claim new helpers exist in an older SDK.
+Every organisation starts with a default app (`Default`), a default channel (`default`) and the environments `dev` (the default), `staging` and `prod`, so nothing needs creating before the first trace.
 
-## Implement and test locally
+- Tracing only: call `apiKeys_create` with `{"name": "<app>-tracing", "scopes": ["events:publish"]}`, optionally bound with `appId` and `environmentId`. Organisation admins only.
+- A workspace exists (`workspaces_list`): `workspaces_connect` with an explicit `environment` and a `purpose` such as `web` or `worker` returns a publish-only key plus an `env` map (`AXONPUSH_API_KEY`, `AXONPUSH_BASE_URL`, `AXONPUSH_WORKSPACE_ID`, `AXONPUSH_ENVIRONMENT`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS` and, when available, `SENTRY_DSN`). Calling it again returns the existing key's metadata; `rotate: true` revokes and replaces the key, so use it only when the user wants that.
 
-Save the contract in the repository. Use the installed, version-pinned CLI to
-validate, generate typed hooks and run fixed-clock fixtures. Consult
-https://docs.axonpush.xyz/workflows-quickstart and the matching SDK/provider docs
-before choosing commands or imports; source-checkout capabilities may not exist
-in a published package yet. YAML, Zod and Effect must use the shared Go verifier.
-Do not replace it with an LLM judgement or execute arbitrary schema callbacks.
+Over MCP both calls return a one-time `claim` link (valid 30 minutes) instead of the key, and secret env values are placeholders. Ask the signed-in user to open the link and save the key in the app's git-ignored env file as `AXONPUSH_API_KEY` (and `SENTRY_DSN` if shown). Never print a key, commit it, bypass the claim step or overwrite a working value with a placeholder. Non-secret settings can be merged using the project's own convention.
 
-Implement customer-side evidence checks and reliable fact delivery after the
-source transaction commits. Distinguish absent records, mismatches and lookup
-failures. Preserve user-owned adapter implementations during regeneration.
-Test satisfied, missing-record and unavailable-source fixtures. Use
-`workflows_compile` and `workflows_simulate` with an explicit input clock to
-compare server semantics without persisting cases.
+Python and TypeScript framework integrations also take a channel id. Find the default channel with `apps_list` then `channels_list` for that app (or in the dashboard) and store it as `AXONPUSH_CHANNEL_ID`; it is not a secret. OTLP exporters, the SDKs' OpenTelemetry-native `telemetry` module and the .NET client need no channel: they fall back to a default channel.
 
-## Publish, connect and verify
+Set `AXONPUSH_ENVIRONMENT` only to an environment slug that exists in the organisation (`environments_list`). An unknown slug is rejected. `AXONPUSH_TENANT_ID` is optional: API keys already name their organisation.
 
-Explain the implementation diff and evidence limitations. Use `workflows_diff`,
-`workflows_publish` and then `workflows_activate` for the reviewed development
-deployment. Confirm it with `workflows_activation`. Publishing alone does not
-activate a definition; existing cases remain pinned. Production changes require
-the user's instruction for that deployment.
+## 5. Wire it
 
-`workspaces_connect` resolves publish configuration for an explicit environment
-and purpose. Delegated agents receive `claim`, a one-time link the signed-in user
-opens to save secrets in the application's git-ignored environment file. They
-do not receive raw secrets. Do not bypass the claim link, print credentials or
-write placeholder secret values over a working file. Reuse existing keys;
-rotate only when revocation/replacement is intended by the user.
+Follow the chosen sub-skill. Across all of them:
 
-Register each source with `workflows_registerSource`, using the actual source
-ID and `publisher: "key:<publishKey.id>"` from that same connection. Confirm
-configuration via `workflows_sources`. Registration does not establish coverage.
+- Create one client per process at startup and reuse it. Read configuration from the environment.
+- Attach to an existing `TracerProvider`; never register a second global provider.
+- Keep W3C `traceparent` propagation across service and queue boundaries so a run stays on one trace. Trace ids are standard 32-hex OpenTelemetry ids, and the SDKs reuse the active OpenTelemetry trace, so framework events and OTel spans from one request land together.
+- Content is sent in full. The SDKs mask only credentials (secret-named keys, Bearer tokens, JWTs, `ak_` keys, private keys, secret URL query values). If a field holds personal data the user does not want stored, add its key to `redact_keys` / `redactKeys` / `RedactKeys` or `AXONPUSH_REDACT_KEYS`, and tell the user what is captured.
+- On serverless hosts, flush at the end of each invocation.
+- Check the installed SDK version before using an API. These skills follow the current SDK source (Python `axonpush` 0.0.22, TypeScript `@axonpush/sdk` 0.0.15, .NET `AxonPush` 0.0.9 plus the changes listed under Unreleased in its changelog). If the installed package is older, read that version's README instead of guessing.
 
-Publish a controlled development case through the workflow SDK/HTTP API with the
-bound application key. An OAuth MCP caller publishes as `user:<user ID>` and
-cannot impersonate that key; `workflows_facts` requires a source bound to its
-actual caller. Use stable fact IDs
-and explicit source reconciliation checkpoints. A heartbeat alone is insufficient.
-Wait for asynchronous processing and inspect `workflows_case`: require a
-nonprocessing case with at least one evaluated obligation and an explanation.
-A storage receipt, connection or generated hook does not prove verification.
+## 6. Verify and report
 
-Link the case to the dashboard and related traces/business activity. Explain
-expected result, observed evidence, timing and the next investigative step.
-Acknowledgement is not satisfaction; waiver/cancellation remain separate, and
-late evidence must not erase a recorded breach. Do not retry bookings or execute
-other business actions as part of verification setup.
+Run the app once (a test or a local request) and confirm the run arrived:
 
-Report changed files, local test results, workspace/environment, activated version
-if any, publisher/source binding and each boundary as verified, wired but
-unverified, or blocked. Label synthetic cases. Do not commit, deploy or send
-outreach unless the user requested it.
+- `traces_list` (filter by `service`, `agent` or a short `since` window), then `traces_get` for the trace
+- `spans_list` with `kind: "model"` or `kind: "tool"` to check model and tool calls carry model names, tokens and content
+- `ingest_outcomes` when nothing arrives: it shows what was accepted or dropped, and why
+
+Report each service as `verified` (seen in `traces_get`), `wired but unverified`, or `gap`, with the path used, the env vars it needs and any content the user should know is captured. Do not commit, deploy or rotate keys unless the user asked.
+
+Then offer the next steps that fit: `axonpush-datasets` to keep good runs as training data, `axonpush-tailor-dashboard` for dashboards and alerts, `axonpush-outcome-checks` to check claimed results, `axonpush-investigate` for failures. For business entity views (tickets, orders, candidates) with `observe`/`identify`, see [business activity](references/observability.md).
+
+## Fallback without MCP
+
+If MCP cannot be connected, the quickstart path still works: the user creates a key under **Settings › API keys** with `events:publish` and saves it as `AXONPUSH_API_KEY`. `helpers/login.sh` can also sign the user in through the browser and hand back a key (scopes `events:publish`, `events:read`, `observe:read`) and organisation id as JSON on stdout. Send that straight into the git-ignored env file instead of displaying it, for example `bash helpers/login.sh | jq -r '"AXONPUSH_API_KEY=\(.api_key)"' >> .env.local`. `helpers/env.sh KEY=value` sets non-secret values in `.env.local` or `.env`. `helpers/api.sh` publishes a test event to the default channel and lists recent events and traces with that key. Say clearly that this path does not create workspaces, datasets or outcome checks.

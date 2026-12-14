@@ -1,78 +1,42 @@
+# Business activity: workspaces, observe and identify
 
-# Integrate axonpush
+Traces show what an agent did. A workspace shows what happened to the business entities it worked on (tickets, orders, candidates, conversations), in the application's own vocabulary: each installation declares its own data dictionary, entities, views, funnels and alerts, and the app sends metadata-only observations with `observe` and profile traits with `identify`. Use this when the user wants entity directories, journeys, funnels or wait alerts; it is optional and separate from tracing. Templates (a support desk, a hiring room and so on) are starting points only.
 
-axonpush is passive, metadata-only observability for agent and business operations. It records what happened (opaque ids, bounded states, outcomes, timings) and shows it in a workspace built for this application. It never sits in the request path: do not reroute model calls, add approval or blocking steps, or change auth, permissions, responses or side effects. The source application stays the authority for identity and decisions.
+Observations are metadata: opaque ids, bounded enum values, numbers, durations and timestamps. Never put prompts, model output, message bodies, tool arguments or results, documents, credentials, full URLs or raw exception text in an observation. That content belongs on traces. Personal values go only in attributes declared `personal: true`.
 
-Nothing is domain-hardcoded. Each installation declares its own spec. Templates (for example Nova, a hiring room, and a support desk) are only starting points.
+## 1. Pick the workspace
 
-## 1. Connect the axonpush MCP
+Call `workspaces_list`. Dashboard onboarding may already have created a pending workspace for the app; adopt it. Otherwise find the app with `apps_list` (or `apps_create`) and call `workspaces_create` with `{"appId": "...", "spec": {"name": "..."}}`. A blank spec leaves the workspace pending with the spec in the shared draft. `templates_list` returns public and organisation-private templates; offer one only when it fits the domain.
 
-Every step below runs through the axonpush MCP. If its tools (`workspaces_describe` and friends) are not available, ask the user to connect it and stop until they have:
+## 2. Read the evidence and the code
 
-```bash
-claude mcp add --transport http axonpush https://api.axonpush.xyz/mcp
-```
+`workspaces_describe` returns a plain-language summary, the setup steps, the spec and observation format, attribute roles and the draft op catalogue with examples. Follow it over this file where they differ. `workspaces_schema` returns the JSON Schema. `workspaces_catalog` shows what the app already sends: event names with counts, refs, attribute keys seen (declared and undeclared) and which entities consume each event.
 
-The first tool call opens an OAuth consent page in the browser. Other clients (Cursor, Codex) are listed on the dashboard's Connect page. For self-hosted or local servers, use that server's `/mcp` URL. MCP tool names are the HTTP operation ids with dots replaced by underscores (`workspaces.describe` becomes `workspaces_describe`).
+In the code, look for the things worth tracking and their stable ids, committed state transitions and where they happen, waits on a person or another party, who acts on each side, and any attribute that identifies a person.
 
-Resolve IDs through MCP. Delegated `workspaces_connect` calls return a one-time claim link for the signed-in user to save secrets locally, not raw credentials for the agent.
+## 3. Build the spec in the shared draft
 
-## 2. Pick the workspace
+The draft is shared with the dashboard editor, so the user can watch it and edit it too. Never rewrite it blindly.
 
-Call `workspaces_list`. The dashboard's onboarding usually creates a pending workspace for the user's application; adopt it. Otherwise call `apps_list` (or `apps_create`) and then `workspaces_create` with `{"appId": "...", "spec": {"name": "..."}}`. A blank spec leaves the workspace pending, with the spec held in the shared draft. `templates_list` returns public and organisation-private templates; offer one only when it genuinely fits the domain.
+1. `workspaces_draft` reads the draft and its `version`.
+2. `workspaces_applyDraftOps` with `{"version": N, "ops": [...]}`. Ops apply in order, all or nothing; the response has the new version and validation issues. On 409 the error body holds the current draft: re-read and reapply. `workspaces_replaceDraft` replaces the whole spec with the same check.
+3. `workspaces_draftChanges` lists the changes against the active spec in plain language.
 
-## 3. Read the evidence and the code
+The spec has `attributes` (the data dictionary: `key`, `type` of `text`, `number`, `duration`, `time`, `enum`, `ref` or `bool`, optional `role`, `personal`, `values`, `scope`), `entities` (fields, profile keys, terminal states and event rules with `match`, `set`, `only`, `passive`, `erase`, `label`), `views`, `funnels` and `alerts`. Give attributes roles (`state`, `outcome`, `duration`, `client`, `actor_side`, `next_actor`, `wait_reason`, `display_name` and the rest) so the generic views can read them. Explain every `personal: true` attribute to the user before activation; personal values are masked unless the reader is an owner or admin or holds `profiles:read`. Mark a tenant or company ref `scope: true` if access grants will need it. `axonpush-tailor-dashboard` covers spec design in more detail.
 
-Call `workspaces_describe` first. It returns a plain-language summary of the workspace, the setup steps, the full spec and observation format, the attribute roles and the draft op catalogue with examples. Follow it over anything in this file if they differ. `workspaces_schema` returns the JSON Schema.
+## 4. Activate and connect
 
-Call `workspaces_catalog` to see what the app already sends: event names with counts, refs, attribute keys seen (declared and undeclared) and which entities consume each event. An empty catalogue is normal for a new app.
+Ask the user to review and activate in the dashboard, or call `workspaces_activateDraft` if they approve in chat. It saves an immutable revision and rebuilds projections in the background; poll `workspaces_get` until `activeRevision` matches.
 
-Then read the codebase. `helpers/detect.sh <dir>` summarises language, package manager, AI frameworks, log libraries, provider clients and Sentry, but it is not a coverage proof. Look for:
+`workspaces_connect` with an explicit `environment` and a `purpose` such as `web` or `worker` returns a publish-only key (through a one-time claim link the signed-in user opens) and an `env` map including `AXONPUSH_WORKSPACE_ID`. Never overwrite working configuration with the placeholder values, print the key or rotate it without the user asking.
 
-- the things worth tracking (agents, conversations, tickets, orders, candidates, jobs) and their stable ids
-- committed state transitions and where they happen (handlers, services, workers)
-- join and sign-in paths, tool calls, background jobs and waits on a human or another party
-- who acts on each side of the business, and which client or agent framework they use
-- any attribute that identifies a person (names, emails, avatars)
-
-Actions an external agent takes privately on its own machine are not observable; only what passes through this app is.
-
-## 4. Build the spec in the shared draft
-
-The draft is shared with the dashboard editor, so the user can watch it fill in and edit it too. Never rewrite the spec blindly.
-
-1. `workspaces_draft` reads the draft (created from the active spec on first read) and its `version`.
-2. `workspaces_applyDraftOps` sends `{"version": N, "ops": [...]}`. Ops apply in order, all or nothing, and the response carries the new version and validation issues. On 409 the error body holds the current draft: re-read it and reapply. `workspaces_replaceDraft` replaces the whole spec with the same version check.
-3. `workspaces_draftChanges` lists, in plain language, what the draft changes against the active spec.
-
-The spec has these parts (`workspaces_describe` has the full reference):
-
-- `attributes`: the data dictionary. Each has a `key`, `type` (`text`, `number`, `duration` in ms, `time`, `enum`, `ref`, `bool`), optional `role`, `personal`, `values`, `scope`, and for outcomes `failure`, `expected` and `pending`. A `ref` can name the `entity` it points at. Undeclared keys are dropped at ingest and counted.
-- `entities`: each has a `type`, `fields` (attribute keys it stores), `profile` (keys `identify` may set), `terminal` states and `events` rules. A rule has a `match` (exact name or prefix ending in `*`), literal `set` values, and optionally `only`, `passive`, `erase` and a timeline `label`.
-- `views`: `kpi`, `timeseries`, `breakdown`, `funnel`, `latency`, `directory`, `health`, `rate`, `interval` and `graph`.
-- `funnels` over an entity's states, and `alerts` that fire when entities stay in a state or match a filter for too long.
-
-Use roles (`state`, `outcome`, `client`, `actor_side`, `duration`, `expected_duration`, `next_actor`, `wait_reason`, `display_name` and the rest) so the generic views, funnels and alerts can read the data. Mark anything that identifies a person `personal: true` and explain each personal attribute to the user before activation; personal values are masked unless the reader is an owner or admin or holds `profiles:read`. Mark the attribute that separates customers or tenants (for example a company ref) `scope: true` if people outside the organisation will need restricted access later; access grants (`workspaces_createAccessGrant`) then limit a member or API key to records carrying granted values.
-
-Keep every value metadata: opaque ids, bounded enums, numbers and timestamps. Never send prompts, model output, hidden reasoning, tool arguments or results, message bodies, documents, credentials, contact details in non-personal attributes, full URLs or raw exception text. The server rejects email addresses in non-personal text and scans every value for credentials, but the allowlist belongs in the source.
-
-## 5. Activate and connect
-
-Ask the user to review the draft and activate it in the dashboard, or call `workspaces_activateDraft` if they approve in the chat. It saves an immutable revision and rebuilds projections in the background; it returns 422 with the issues if validation fails. Poll `workspaces_get` until `activeRevision` matches.
-
-Then call `workspaces_connect` with an explicit `environment` and a `purpose` such as `web` or `worker`. It creates publish-only configuration bound to this workspace's application and environment, plus OTLP settings and SDK snippets. Delegated calls return a claim link and placeholder secret env values. Calling again returns existing key metadata; `rotate: true` revokes and replaces the key and should be used only when that replacement is intended.
-
-For delegated agents, `env` contains placeholder secrets. Ask the signed-in user to open the returned `claim` link and save secrets in the app's git-ignored env file. Never overwrite working configuration with placeholders, expose credentials, or bypass this step. Reuse existing keys and rotate only when the user intends revocation/replacement. Nonsecret configuration can be merged using the project's existing convention.
-
-## 6. Instrument the app
-
-Business state goes through `observe` and profiles through `identify`, using the SDK and the env written above:
+## 5. Instrument
 
 ```python
 import os
 from axonpush import AxonPush
 
-axonpush = AxonPush()  # reads AXONPUSH_API_KEY, AXONPUSH_BASE_URL and AXONPUSH_ENVIRONMENT
+axonpush = AxonPush()  # AXONPUSH_API_KEY, AXONPUSH_BASE_URL, AXONPUSH_ENVIRONMENT
 WORKSPACE = os.environ["AXONPUSH_WORKSPACE_ID"]
 
 axonpush.observe(WORKSPACE, "ticket.solved", refs={"ticket": ticket.id}, attributes={"status": "solved"})
@@ -89,25 +53,12 @@ await axonpush.observe(workspace, { event: "ticket.solved", refs: { ticket: tick
 await axonpush.identify(workspace, { entity: "customer", id: customer.id, traits: { display_name: customer.name } });
 ```
 
-`observe` fills `schema_version`, a UUID `source_event_id` and `occurred_at` when absent; pass a stable `source_event_id` when the same transition can be retried, and the original `occurred_at` when sending late. Use `snapshot=True` when seeding current state, so it updates state without counting as activity. `identify` merges traits restricted to the entity's `profile`; `null` deletes a trait (`group` is the same call, for company-like entities). The `custom` and `ts-custom` skills cover this in detail. If the installed SDK has no `observe`, follow the `custom` skill's install note or post to `POST /workspaces/{id}/observations`.
+.NET has contract-generated resources on `AxonPushClient`: `client.Observations.AcceptAsync(workspaceId, body)` and `client.Activity.IdentifyAsync(workspaceId, body)`; inside `client.BeginContext(...)`, the context's `ObserveAsync` binds the request's workspace and subjects.
 
-Emit observations after the source transaction commits, never inside it, and never let a failed export change the request. The SDK is fail-open. For high-volume or must-not-lose transitions, send from an outbox or background worker with retries.
+`observe` fills `schema_version`, a UUID `source_event_id`, `occurred_at` and the bound trace id when absent. Pass a stable `source_event_id` when a transition can be retried and the original `occurred_at` when sending late. `snapshot=True` (`snapshot: true`) seeds current state without counting as activity. `observe_many` (or an array in TypeScript) sends batches of 100. `identify` merges traits limited to the entity's `profile` keys; `None`/`null` deletes one. `group` is the same call for company-like entities. Undeclared attribute keys are dropped and listed in the report's `dropped`. Without the SDK, post to `POST /workspaces/{workspaceId}/observations`.
 
-Technical telemetry joins the same traces:
+Emit after the source transaction commits, never inside it, and never let a failed send change the response. For must-not-lose transitions, send from an outbox or background worker. Customer attribution for requests and queued jobs uses `with_context` / `withContext` / `BeginContext`; see https://docs.axonpush.xyz/customer-attribution/.
 
-- **OpenTelemetry** already in place: the connect env sets `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_EXPORTER_OTLP_HEADERS`, so the stock OTLP exporter needs no code change. See `otel-python`, `otel-ts`, `dotnet-otel`. Attach to the existing `TracerProvider`; do not replace it.
-- **Agent frameworks**: the framework skills (`langchain`, `deepagents`, `anthropic`, `crewai`, `openai-agents`, `ts-*`, `dotnet-semantic-kernel`) add model and tool span metadata without changing routing. Do not let two integrations record the same model call.
-- **Sentry** already in place: point it at `SENTRY_DSN` (see `sentry`). Do not add Sentry just for axonpush.
-- **Logs**: `logging`, `loguru`, `structlog`, `pino`, `winston`, `console` forward structured diagnostics. They do not replace observations.
+## 6. Verify
 
-Pass `trace_id`/`span_id` on observations (the SDK binds the current trace when there is one) so the workspace timeline links to traces.
-
-## 7. Verify and report
-
-Send one test observation from the app, then confirm it in `workspaces_catalog` and, for business state, in `activity_entities` or `activity_timeline`. `observations_receipt` shows storage and projection separately; an accepted request is not proof of projection. Check `activity_health` for freshness and undeclared attributes; the ingest report's `dropped` lists keys the dictionary does not declare.
-
-Report per boundary: `verified`, `wired but unverified`, or `gap`, with the workspace, active revision, environment and any personal attributes the user acknowledged. Do not deploy, commit or publish templates unless the user asked.
-
-## Fallback without MCP
-
-If MCP cannot be connected and the user only wants framework or OTLP tracing, `helpers/login.sh` signs in through the browser and returns an API key and tenant id, and `helpers/api.sh` lists or creates apps and channels and publishes or lists test events. This path does not build a workspace; say so.
+Send one observation, then confirm it in `workspaces_catalog` and in `activity_entities` or `activity_timeline` (filter `ref=type:id`). `observations_receipt` reports storage and projection separately: an accepted request is not proof of projection. `activity_health` shows freshness and undeclared attributes. Report each boundary as `verified`, `wired but unverified` or `gap`, with the workspace, active revision, environment and any personal attributes the user acknowledged.
