@@ -21,7 +21,7 @@ The first call opens an OAuth consent page. Other clients take `{"mcpServers": {
 
 ## 2. Read the repository
 
-Run `helpers/detect.sh <dir>` for a first pass (language, package manager, agent frameworks, log libraries, model provider clients, OpenTelemetry, Sentry, .NET projects). It is a hint, not proof of coverage. Then read the code for:
+Run `helpers/detect.sh <dir>` for a first pass (language, package manager, agent frameworks, log libraries, model provider clients, OpenTelemetry, Sentry, .NET and Go projects). It is a hint, not proof of coverage. Then read the code for:
 
 - agent entry points: request handlers, workers, CLIs and scheduled jobs that start a run
 - which framework or raw provider client makes each model call
@@ -38,6 +38,7 @@ Run `helpers/detect.sh <dir>` for a first pass (language, package manager, agent
 | CrewAI, OpenAI Agents SDK, Anthropic SDK (Python) | `crewai`, `openai-agents`, `anthropic` |
 | LangChain.js, LangGraph.js, OpenAI Agents JS, Anthropic, Vercel AI SDK, LlamaIndex.TS, Mastra, Google ADK | `ts-langchain`, `ts-langgraph`, `ts-openai-agents`, `ts-anthropic`, `ts-vercel-ai`, `ts-llamaindex`, `ts-mastra`, `ts-google-adk` |
 | Semantic Kernel (.NET) | `dotnet-semantic-kernel` |
+| Go service or agent | `go` (agent runs, slog logs, OpenTelemetry GenAI spans) |
 | Own agent loop or a provider client with no integration | `custom` (Python), `ts-custom` (TypeScript), `dotnet-agents` (.NET) |
 | Logs worth keeping next to traces | `logging`, `loguru`, `structlog`, `print-capture`, `pino`, `winston`, `console`, `dotnet-logging` |
 | Sentry SDK already initialised | `sentry` |
@@ -53,7 +54,7 @@ Every organisation starts with a default app (`Default`), a default channel (`de
 
 Over MCP both calls return a one-time `claim` link (valid 30 minutes) instead of the key, and secret env values are placeholders. Ask the signed-in user to open the link and save the key in the app's git-ignored env file as `AXONPUSH_API_KEY` (and `SENTRY_DSN` if shown). Never print a key, commit it, bypass the claim step or overwrite a working value with a placeholder. Non-secret settings can be merged using the project's own convention.
 
-Python and TypeScript framework integrations also take a channel id. Find the default channel with `apps_list` then `channels_list` for that app (or in the dashboard) and store it as `AXONPUSH_CHANNEL_ID`; it is not a secret. OTLP exporters, the SDKs' OpenTelemetry-native `telemetry` module and the .NET client need no channel: they fall back to a default channel.
+Python and TypeScript framework integrations also take a channel id. Find the default channel with `apps_list` then `channels_list` for that app (or in the dashboard) and store it as `AXONPUSH_CHANNEL_ID`; it is not a secret. OTLP exporters, the SDKs' OpenTelemetry-native `telemetry` modules and the .NET and Go clients need no channel: they fall back to a default channel.
 
 Set `AXONPUSH_ENVIRONMENT` only to an environment slug that exists in the organisation (`environments_list`). An unknown slug is rejected. `AXONPUSH_TENANT_ID` is optional: API keys already name their organisation.
 
@@ -66,7 +67,7 @@ Follow the chosen sub-skill. Across all of them:
 - Keep W3C `traceparent` propagation across service and queue boundaries so a run stays on one trace. Trace ids are standard 32-hex OpenTelemetry ids, and the SDKs reuse the active OpenTelemetry trace, so framework events and OTel spans from one request land together.
 - Content is sent in full. The SDKs mask only credentials (secret-named keys, Bearer tokens, JWTs, `ak_` keys, private keys, secret URL query values). If a field holds personal data the user does not want stored, add its key to `redact_keys` / `redactKeys` / `RedactKeys` or `AXONPUSH_REDACT_KEYS`, and tell the user what is captured.
 - On serverless hosts, flush at the end of each invocation.
-- Check the installed SDK version before using an API. These skills follow the current SDK source (Python `axonpush` 0.0.22, TypeScript `@axonpush/sdk` 0.0.15, .NET `AxonPush` 0.0.9 plus the changes listed under Unreleased in its changelog). If the installed package is older, read that version's README instead of guessing.
+- Check the installed SDK version before using an API. These skills follow the current SDK source (Python `axonpush` 0.0.22, TypeScript `@axonpush/sdk` 0.0.15, .NET `AxonPush` 0.0.9 plus the changes listed under Unreleased in its changelog, Go module 0.0.1). If the installed package is older, read that version's README instead of guessing.
 
 ## 6. Verify and report
 

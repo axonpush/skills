@@ -7,8 +7,8 @@
 #   { "language": "...", "languages": [...], "packageManager": "...",
 #     "frameworks": [...], "logLibraries": [...], "providers": [...],
 #     "errorTracking": [...] }
-# language is python, typescript, dotnet, both (python and typescript),
-# multiple (dotnet with another) or unknown. It only reads the top-level
+# language is python, typescript, dotnet, go, both (python and typescript),
+# multiple (dotnet or go with another) or unknown. It only reads the top-level
 # manifests (and .NET project files up to three levels down); in a monorepo,
 # run it per service.
 
@@ -29,6 +29,8 @@ fi
 has_python=0
 has_ts=0
 has_dotnet=0
+has_go=0
+[[ -f "$dir/go.mod" ]] && has_go=1
 [[ -f "$dir/pyproject.toml" || -f "$dir/requirements.txt" ]] && has_python=1
 [[ -f "$dir/package.json" ]] && has_ts=1
 dotnet_projects=$(find "$dir" -maxdepth 3 \( -name node_modules -o -name bin -o -name obj -o -name .git \) -prune -o \( -name '*.csproj' -o -name '*.fsproj' -o -name 'Directory.Packages.props' \) -print 2>/dev/null || true)
@@ -38,8 +40,9 @@ declare -a languages=()
 (( has_python )) && languages+=("python")
 (( has_ts )) && languages+=("typescript")
 (( has_dotnet )) && languages+=("dotnet")
+(( has_go )) && languages+=("go")
 
-if (( has_dotnet && (has_python || has_ts) )); then
+if (( has_python + has_ts + has_dotnet + has_go > 1 )) && ! (( has_python && has_ts && !has_dotnet && !has_go )); then
   language="multiple"
 elif (( has_python && has_ts )); then
   language="both"
@@ -49,6 +52,8 @@ elif (( has_python )); then
   language="python"
 elif (( has_dotnet )); then
   language="dotnet"
+elif (( has_go )); then
+  language="go"
 else
   language="unknown"
 fi
@@ -63,11 +68,14 @@ fi
 if (( has_ts )); then pm_lang="typescript"
 elif (( has_python )); then pm_lang="python"
 elif (( has_dotnet )); then pm_lang="dotnet"
+elif (( has_go )); then pm_lang="go"
 else pm_lang="unknown"
 fi
 
 if [[ "$pm_lang" == "dotnet" ]]; then
   packageManager="dotnet"
+elif [[ "$pm_lang" == "go" ]]; then
+  packageManager="go"
 elif [[ "$pm_lang" == "unknown" ]]; then
   packageManager="unknown"
 elif [[ "$pm_lang" == "typescript" ]]; then
@@ -87,8 +95,8 @@ fi
 # We collect lowercase package names into newline-separated lists in temp files,
 # then ask jq to dedupe + match.
 
-py_deps_file=$(mktemp); ts_deps_file=$(mktemp); net_deps_file=$(mktemp)
-trap 'rm -f "$py_deps_file" "$ts_deps_file" "$net_deps_file"' EXIT
+py_deps_file=$(mktemp); ts_deps_file=$(mktemp); net_deps_file=$(mktemp); go_deps_file=$(mktemp)
+trap 'rm -f "$py_deps_file" "$ts_deps_file" "$net_deps_file" "$go_deps_file"' EXIT
 
 # Parse pyproject.toml with Python's stdlib `tomllib` (3.11+): proper TOML,
 # covering [project] deps, optional-dependencies, PEP 735 [dependency-groups],
@@ -178,6 +186,9 @@ read_net_deps() {
 read_py_deps "$dir" | sort -u > "$py_deps_file"
 read_ts_deps "$dir" | sort -u > "$ts_deps_file"
 read_net_deps | sort -u > "$net_deps_file"
+if (( has_go )); then
+  awk '/^require[[:space:]]*\(/{r=1; next} r && /^\)/{r=0; next} r{print $1} /^require[[:space:]]+[^(]/{print $2}' "$dir/go.mod" | sort -u > "$go_deps_file"
+fi
 
 # ---- framework detection ----------------------------------------------------
 # Match against the dependency list. Prefix matches use grep -E patterns.
@@ -199,6 +210,9 @@ ts_match_prefix() {
 }
 net_match() {
   grep -Fxq -- "$1" "$net_deps_file"
+}
+go_match_prefix() {
+  grep -Eq "^${1}" "$go_deps_file"
 }
 net_match_prefix() {
   grep -Eq "^${1}" "$net_deps_file"
@@ -227,6 +241,10 @@ if (( has_ts )); then
   { ts_match_prefix "@opentelemetry/" || ts_match "@vercel/otel"; } && frameworks+=("otel-ts")
 fi
 
+if (( has_go )); then
+  frameworks+=("go")
+fi
+
 if (( has_dotnet )); then
   net_match_prefix "microsoft\\.semantickernel" && frameworks+=("dotnet-semantic-kernel")
   net_match_prefix "opentelemetry" && frameworks+=("dotnet-otel")
@@ -253,6 +271,8 @@ fi
 if (( has_dotnet )); then
   { net_match_prefix "microsoft\\.extensions\\.(logging|hosting)" || net_match_prefix "microsoft\\.aspnetcore"; } && log_libs+=("dotnet-logging")
 fi
+
+(( has_go )) && log_libs+=("go")
 
 if (( ${#log_libs[@]} > 0 )); then
   log_libs_json=$(printf '%s\n' "${log_libs[@]}" | jq -R . | jq -s .)
@@ -286,6 +306,12 @@ if (( has_dotnet )); then
   net_match "anthropic"                      && providers+=("anthropic")
   net_match_prefix "microsoft\\.extensions\\.ai" && providers+=("microsoft-extensions-ai")
 fi
+if (( has_go )); then
+  go_match_prefix "github.com/openai/openai-go"              && providers+=("openai")
+  go_match_prefix "github.com/sashabaranov/go-openai"        && providers+=("openai")
+  go_match_prefix "github.com/anthropics/anthropic-sdk-go"   && providers+=("anthropic")
+  go_match_prefix "google.golang.org/genai"                  && providers+=("google")
+fi
 if (( ${#providers[@]} > 0 )); then
   providers_json=$(printf '%s\n' "${providers[@]}" | awk '!seen[$0]++' | jq -R . | jq -s .)
 else
@@ -302,6 +328,9 @@ if (( has_ts )); then
 fi
 if (( has_dotnet )); then
   net_match_prefix "sentry" && error_tracking+=("sentry")
+fi
+if (( has_go )); then
+  go_match_prefix "github.com/getsentry/sentry-go" && error_tracking+=("sentry")
 fi
 if (( ${#error_tracking[@]} > 0 )); then
   error_tracking_json=$(printf '%s\n' "${error_tracking[@]}" | awk '!seen[$0]++' | jq -R . | jq -s .)
