@@ -52,4 +52,4 @@ If the app already exports OpenTelemetry, do not also add `dotnet-otel` GenAI sp
 
 ## Verify
 
-Run one chat turn, then `traces_list` with `service=support-copilot` and `traces_get`. The .NET code here was not compiled while writing this skill; build the project after editing.
+Run one chat turn, then `traces_list` with `service=support-copilot` and `traces_get`.

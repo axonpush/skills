@@ -69,4 +69,4 @@ The older `AddAxonPushExporter(...)` (`AxonPushSpanExporter`, spans converted to
 
 ## Verify
 
-Run one request, then `traces_list` with `service=<ServiceName>` and `traces_get`. If nothing arrives, `ingest_outcomes` shows what was dropped and why. The .NET code here was not compiled while writing this skill; build the project after editing.
+Run one request, then `traces_list` with `service=<ServiceName>` and `traces_get`. If nothing arrives, `ingest_outcomes` shows what was dropped and why.

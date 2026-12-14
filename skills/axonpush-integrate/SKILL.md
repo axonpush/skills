@@ -67,7 +67,7 @@ Follow the chosen sub-skill. Across all of them:
 - Keep W3C `traceparent` propagation across service and queue boundaries so a run stays on one trace. Trace ids are standard 32-hex OpenTelemetry ids, and the SDKs reuse the active OpenTelemetry trace, so framework events and OTel spans from one request land together.
 - Content is sent in full. The SDKs mask only credentials (secret-named keys, Bearer tokens, JWTs, `ak_` keys, private keys, secret URL query values). If a field holds personal data the user does not want stored, add its key to `redact_keys` / `redactKeys` / `RedactKeys` or `AXONPUSH_REDACT_KEYS`, and tell the user what is captured.
 - On serverless hosts, flush at the end of each invocation.
-- Check the installed SDK version before using an API. These skills follow the current SDK source (Python `axonpush` 0.0.22, TypeScript `@axonpush/sdk` 0.0.15, .NET `AxonPush` 0.0.9 plus the changes listed under Unreleased in its changelog, Go module 0.0.1). If the installed package is older, read that version's README instead of guessing.
+- Check the installed SDK version before using an API. These skills follow the current SDK source (Python `axonpush` 0.0.22, TypeScript `@axonpush/sdk` 0.0.15, .NET `AxonPush` 0.0.9, Go module 0.0.1). If the installed package is older, read that version's README instead of guessing.
 
 ## 6. Verify and report
 

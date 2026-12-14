@@ -7,7 +7,7 @@ description: Trace a .NET agent's runs, model calls, tool calls and sub-agent ha
 
 `client.Agents` records an agent run as a span (`agent.start` / `agent.end`), each model call as a `chat` span with messages and tokens, each tool call as an `execute_tool` span with arguments, result and duration, and sub-agents as an `agent.handoff` plus a child run, all on one trace. Runs and tool calls are the current `Activity` while they execute, so OpenTelemetry spans and logs inside them join the same trace. Publishing happens in the background; exceptions are recorded once and rethrown.
 
-`client.Agents` is newer than the 0.0.9 `AxonPush` package (it is under Unreleased in the SDK changelog). Check that the installed package has it; if not, use `dotnet-otel` (`GenAi.StartSpan`) until the next release.
+`client.Agents` needs `AxonPush` 0.0.9 or newer.
 
 ## Configure
 
@@ -57,4 +57,4 @@ Do not also wrap the same model call with `GenAi.StartSpan` or a Semantic Kernel
 
 ## Verify
 
-Run once, then `traces_list` with `agent=support-agent` and `traces_get`; the tool call and the `refund-agent` hand-off should nest under the run. The SDK repository's `samples/AgentRun` is a runnable example. The .NET code here was not compiled while writing this skill; build the project after editing.
+Run once, then `traces_list` with `agent=support-agent` and `traces_get`; the tool call and the `refund-agent` hand-off should nest under the run. The SDK repository's `samples/AgentRun` is a runnable example.

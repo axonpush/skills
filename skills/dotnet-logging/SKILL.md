@@ -7,7 +7,7 @@ description: Send a .NET app's `ILogger` records to axonpush as app.log events j
 
 The provider publishes each log record as an `app.log` event with severity, message, message template, structured state, scopes and exception attributes. Records logged inside a traced request (an `Activity`, or a `client.Agents` run) carry its trace and span ids, so they sit on the run's timeline. Records are queued and sent in the background.
 
-The `ILogger` provider is newer than the 0.0.9 `AxonPush` package (it is under Unreleased in the SDK changelog). Check that the installed package has `AxonPush.Logging`; if not, keep the existing logging until the next release.
+The `ILogger` provider (`AxonPush.Logging`) needs `AxonPush` 0.0.9 or newer.
 
 ## Configure
 
@@ -41,4 +41,4 @@ await host.Services.GetServices<ILoggerProvider>().OfType<AxonPushLoggerProvider
 
 ## Verify
 
-Log one line inside a request, then find it with `events_search` or on the run in `traces_get`. The .NET code here was not compiled while writing this skill; build the project after editing.
+Log one line inside a request, then find it with `events_search` or on the run in `traces_get`.

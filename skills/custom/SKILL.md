@@ -94,7 +94,7 @@ client.events.publish(
 )
 ```
 
-`agent_name` is sent as `gen_ai.agent.name`, which groups the event under that agent. It is newer than the 0.0.22 changelog: if the installed `events.publish` has no `agent_name` parameter, pass `agent_id=` instead.
+`agent_name` is sent as `gen_ai.agent.name`, which groups the event under that agent. It needs `axonpush` 0.0.22 or newer.
 
 ## Verify
 

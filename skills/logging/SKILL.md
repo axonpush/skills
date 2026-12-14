@@ -39,11 +39,11 @@ root.addHandler(handler)
 root.setLevel(logging.INFO)
 ```
 
-Every argument is keyword-only. Pass either `client=` or the credential keywords (`api_key`, `tenant_id`, `base_url`), not both. With neither, the handler builds its own client from `AXONPUSH_API_KEY`, `AXONPUSH_TENANT_ID` and `AXONPUSH_BASE_URL`, which is what makes dict-config work. On that path `AXONPUSH_TENANT_ID` is required (the organisation id, from `user_me` or the dashboard) even though the rest of the SDK does not need it; passing `client=` avoids it. Other options: `source` (`"app"` or `"agent"`), `service_version`, `environment`, `agent_id`, `level`, `exclude_loggers`, `mode` (`"background"` default, or `"sync"`), `queue_size`, `shutdown_timeout`.
+Every argument is keyword-only. Pass either `client=` or the credential keywords (`api_key`, `tenant_id`, `base_url`), not both. With neither, the handler builds its own client from `AXONPUSH_API_KEY` and `AXONPUSH_BASE_URL`, which is what makes dict-config work. Before 0.0.22 that path also required `AXONPUSH_TENANT_ID`; pass `client=` on older versions. Other options: `source` (`"app"` or `"agent"`), `service_version`, `environment`, `agent_id`, `level`, `exclude_loggers`, `mode` (`"background"` default, or `"sync"`), `queue_size`, `shutdown_timeout`.
 
 ## Django
 
-Dict-config passes extra keys as constructor arguments. The handler builds its own client here, so set `AXONPUSH_TENANT_ID` as well:
+Dict-config passes extra keys as constructor arguments. The handler builds its own client from the environment here:
 
 ```python
 LOGGING = {
