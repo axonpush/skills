@@ -32,7 +32,7 @@ export async function ask(question: string) {
     agentId: "support-bot",
   });
   return tracer.createMessage(anthropic, {
-    model: "claude-sonnet-4-5",
+    model: "claude-sonnet-5-5",
     max_tokens: 1024,
     messages: [{ role: "user", content: question }],
   });

@@ -27,7 +27,7 @@ tracer = AxonPushAnthropicTracer(AxonPush(), os.environ["AXONPUSH_CHANNEL_ID"], 
 
 response = tracer.create_message(
     anthropic_client,
-    model="claude-sonnet-4-5",
+    model="claude-sonnet-5-5",
     max_tokens=1024,
     messages=[{"role": "user", "content": "Summarise this ticket."}],
 )
