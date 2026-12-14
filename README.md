@@ -53,6 +53,7 @@ invoked directly, for example `/axonpush-langchain`.
 | `otel-python`, `otel-ts`, `dotnet-otel` | Send existing OpenTelemetry over OTLP, or add GenAI spans with the SDK telemetry modules. |
 | `langchain`, `deepagents`, `crewai`, `openai-agents`, `anthropic` | Python framework integrations. |
 | `ts-langchain`, `ts-langgraph`, `ts-openai-agents`, `ts-anthropic`, `ts-vercel-ai`, `ts-llamaindex`, `ts-mastra`, `ts-google-adk` | TypeScript framework integrations. |
+| `go` | Go: agent runs, slog logs and OpenTelemetry GenAI spans with the Go SDK. |
 | `dotnet-semantic-kernel`, `dotnet-agents` | .NET: Semantic Kernel telemetry, and agent runs, model and tool calls with `client.Agents`. |
 | `custom`, `ts-custom` | Trace custom agent loops and direct model calls with GenAI spans. |
 | `logging`, `loguru`, `structlog`, `print-capture`, `pino`, `winston`, `console`, `dotnet-logging` | Logs on the same trace as the run. |
@@ -60,7 +61,7 @@ invoked directly, for example `/axonpush-langchain`.
 
 Skills follow the current SDK source in [axonpush/sdks](https://github.com/axonpush/sdks)
 (`axonpush` on PyPI, `@axonpush/sdk` on npm, `AxonPush`, `AxonPush.Otel` and
-`AxonPush.SemanticKernel` on NuGet) and the docs at https://docs.axonpush.xyz.
+`AxonPush.SemanticKernel` on NuGet, and the `github.com/axonpush/sdks/packages/go` module) and the docs at https://docs.axonpush.xyz.
 Where a feature is newer than the published package, the skill says so.
 
 ## Local development

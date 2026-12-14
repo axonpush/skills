@@ -50,6 +50,8 @@ adheres to [SemVer](https://semver.org/).
   off to the dataset export wizard.
 - `print-capture`, `dotnet-logging` (`ILogger` provider) and `dotnet-agents`
   (`client.Agents`).
+- `go`: the Go SDK (agent runs, `log/slog` handler, OpenTelemetry GenAI spans
+  through the `otel` module, typed errors). `detect.sh` recognises `go.mod`.
 - `helpers/api.sh` gained `list-traces`; `publish-event` falls back to the
   default channel.
 

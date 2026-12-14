@@ -41,6 +41,7 @@
         "llamaindex",
         "google-adk",
         "semantic-kernel",
+        "go",
         "sentry",
         "logging"
       ]
