@@ -1,85 +1,72 @@
 ---
 name: dotnet-otel
-description: Wire axonpush tracing into any .NET OpenTelemetry project via `AxonPushSpanExporter`. Use when the project already instruments code with `System.Diagnostics.Activity` or OpenTelemetry auto-instrumentation, and wants those spans forwarded to axonpush.
+description: Send a .NET service's OpenTelemetry spans to axonpush and record GenAI model calls, using `AxonPush.Otel.Telemetry` (`AddAxonPushTelemetry` on the existing TracerProviderBuilder, `GenAi.StartSpan`, `GenAi.RecordResponse`, `GenAi.RecordContent`) or the stock OTLP exporter. Use for any .NET 8+ app that uses `System.Diagnostics.Activity` or OpenTelemetry, such as ASP.NET Core with `AddOpenTelemetry().WithTracing(...)`.
 ---
 
-## Reference (live)
+# axonpush + OpenTelemetry (.NET)
 
-Before applying this integration, fetch the latest README from the `axonpush/sdks` monorepo to capture any recent API changes:
+Docs: https://docs.axonpush.xyz/sdk-dotnet/telemetry/ and https://docs.axonpush.xyz/send-data/otlp/
 
-- `https://raw.githubusercontent.com/axonpush/sdks/master/packages/dotnet/README.md`
+## Configure
 
-If the fetch fails (offline or rate-limited), fall back to the reference code below.
+Store `AXONPUSH_API_KEY` (a key with `events:publish`) in the app's secret store; set `AXONPUSH_BASE_URL` only for self-host. `AXONPUSH_CHANNEL_ID` is optional on the OTLP paths (without it, spans land in the app's `otlp-traces` channel). Set `AXONPUSH_ENVIRONMENT` only to an existing environment slug. No tenant id is needed.
 
-# axonpush + .NET OpenTelemetry integration
+## Path A: stock OTLP exporter (no axonpush package)
 
-Send OpenTelemetry spans from any .NET application to axonpush.
+If the app already uses `OpenTelemetry.Exporter.OpenTelemetryProtocol`, set `OTEL_EXPORTER_OTLP_ENDPOINT=https://api.axonpush.xyz`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf` and `OTEL_EXPORTER_OTLP_HEADERS=X-API-Key=<key>` (or use the values `workspaces_connect` returned). The .NET OTLP exporter does not append `/v1/traces` when `Endpoint` is set in code, so pass the full `https://api.axonpush.xyz/v1/traces` there.
 
-## What gets added
-
-- `AxonPushSpanExporter`, a `BaseExporter<Activity>` that maps each `Activity` to an axonpush `app.span` event.
-- `AddAxonPushExporter` extensions on `TracerProviderBuilder` (overloads for "supply your own `AxonPushClient`" and "configure one in-place").
-- Span payloads serialised in the same JSON shape the Python (`axonpush`) and TypeScript (`@axonpush/sdk`) SDKs use. Traces emitted by any client land in the axonpush UI with an identical schema.
-
-## Install
+## Path B: `AxonPush.Otel.Telemetry` (recommended for GenAI calls)
 
 ```bash
 dotnet add package AxonPush.Otel
+dotnet add package OpenTelemetry.Exporter.OpenTelemetryProtocol
 ```
 
-## Reference Code
-
-Plain console or worker app:
+Add it to the app's existing builder so the app keeps its provider and instrumentation:
 
 ```csharp
-using OpenTelemetry;
+using AxonPush.Otel.Telemetry;
 using OpenTelemetry.Trace;
-using AxonPush.Otel;
 
-using var tracerProvider = Sdk.CreateTracerProviderBuilder()
-    .AddSource("MyApp")
-    .ConfigureResource(r => r.AddService("my-app", serviceVersion: "1.0.0"))
-    .AddAxonPushExporter(
-        client =>
-        {
-            client.ApiKey = Environment.GetEnvironmentVariable("AXONPUSH_API_KEY")!;
-            client.TenantId = Environment.GetEnvironmentVariable("AXONPUSH_TENANT_ID")!;
-        },
-        exporter =>
-        {
-            exporter.ChannelId = Environment.GetEnvironmentVariable("AXONPUSH_CHANNEL_ID")!;
-            exporter.Environment = "production";
-        })
-    .Build();
-```
-
-ASP.NET Core (with `Microsoft.Extensions.Hosting`):
-
-```csharp
-using OpenTelemetry.Trace;
-using AxonPush.Otel;
-
+TelemetryHandle? axonpushTelemetry = null;
 builder.Services.AddOpenTelemetry()
     .WithTracing(tracing => tracing
         .AddAspNetCoreInstrumentation()
         .AddHttpClientInstrumentation()
-        .AddAxonPushExporter(
-            client => { /* AXONPUSH_* */ },
-            exporter => { exporter.ChannelId = "..."; }));
+        .AddAxonPushTelemetry(out axonpushTelemetry, options =>
+        {
+            options.ServiceName = "my-agent";
+        }));
 ```
 
-## Steps
+Options: `BaseUrl`, `ApiKey`, `ChannelId`, `ServiceName`, `Environment`, `ServiceVersion`, `RedactKeys`, `SourceNames` (default `["axonpush"]`; the builder subscribes to them). An app with no OpenTelemetry at all can call `AxonPushTelemetry.ConfigureTelemetry(options => ...)`, which builds and owns a provider; call `handle.Flush()` at the end of serverless invocations and `handle.Dispose()` on shutdown.
 
-1. Add the NuGet package: `dotnet add package AxonPush.Otel`.
-2. Add `AXONPUSH_API_KEY`, `AXONPUSH_TENANT_ID`, `AXONPUSH_CHANNEL_ID`, and (optionally) `AXONPUSH_ENVIRONMENT` to the project's secret store.
-3. Add `AddAxonPushExporter(...)` to the project's existing `TracerProviderBuilder` configuration. If the project does not have one yet, follow the ASP.NET Core snippet above.
-4. Decide whether to share a single `AxonPushClient` across the application (e.g. for `AxonPush.Otel` and the raw `AxonPush` events client). To share, construct the client once via DI and pass it to the overload `AddAxonPushExporter(builder, AxonPushClient client, Action<AxonPushSpanExporterOptions> configure)`.
-5. Verify in the axonpush UI that spans land on the configured channel within a few seconds.
+Wrap each model call:
 
-## Cross-Source Correlation
+```csharp
+using System.Diagnostics;
+using AxonPush.Otel.Telemetry;
 
-The exporter uses the same JSON envelope as `axonpush` (Python) and `@axonpush/sdk` (TypeScript). When a .NET request is correlated to a Python downstream call via trace propagation (W3C `traceparent`), both sides emit spans with the same `traceId`. The axonpush UI renders them in one waterfall.
+static readonly ActivitySource Source = new("axonpush");
 
-## Fail-Open
+using (var span = GenAi.StartSpan(Source, operation: "chat", requestModel: "gpt-4o", system: "openai", agentName: "support-agent"))
+{
+    var response = await CallModelAsync(messages);
+    GenAi.RecordResponse(span, responseModel: response.Model, inputTokens: response.InputTokens, outputTokens: response.OutputTokens);
+    GenAi.RecordContent(span, inputMessages: messages, outputMessages: response.Messages, handle: axonpushTelemetry);
+}
+```
 
-By default, the exporter is fail-open: if axonpush is unreachable, the exception is logged at warning level and the OpenTelemetry SDK is told the export succeeded. Set `AxonPushOptions.FailOpen = false` (or `AXONPUSH_FAIL_OPEN=false`) to surface failures to the SDK so they bubble up as `ExportResult.Failure`.
+`GenAi.StartSpan` returns `null` when nothing samples the source; every helper accepts `null`. `RecordResponse` also takes `finishReasons`, `reasoningTokens`, `cacheReadTokens` and `cacheWriteTokens`; `RecordContent` also takes `systemInstructions`, `toolDefinitions`, `toolCallArguments` and `toolCallResult`. Content is recorded in full; only credentials and `RedactKeys` are masked. For agent runs with tool calls and sub-agents without hand-written spans, see `dotnet-agents`.
+
+The older `AddAxonPushExporter(...)` (`AxonPushSpanExporter`, spans converted to `app.span` events through the events API) still works; prefer Path B for new code.
+
+## Rules
+
+- Attach to the existing `TracerProviderBuilder`; never build a second provider.
+- Do not record one model call twice (Semantic Kernel telemetry, another instrumentation and `GenAi.StartSpan` on the same call).
+- Keep W3C `traceparent` propagation (the default in ASP.NET Core and `HttpClient` instrumentation) so services share one trace.
+
+## Verify
+
+Run one request, then `traces_list` with `service=<ServiceName>` and `traces_get`. If nothing arrives, `ingest_outcomes` shows what was dropped and why. The .NET code here was not compiled while writing this skill; build the project after editing.

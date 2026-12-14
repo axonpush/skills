@@ -1,105 +1,55 @@
 ---
 name: dotnet-semantic-kernel
-description: Wire axonpush tracing into a .NET Microsoft Semantic Kernel project via `AddAxonPushTelemetry`. Use when the user wants chat-completion, function-call, and prompt-render lifecycle events from a kernel built with `Kernel.CreateBuilder()` or `Host.CreateApplicationBuilder()`.
+description: Trace a .NET Semantic Kernel app with axonpush using `AxonPush.SemanticKernel`. One call (`AddAxonPushTelemetry` on the kernel builder, or `AddAxonPushTelemetryForSemanticKernel` on a host's services) turns on Semantic Kernel's GenAI diagnostics and exports chat completions, function calls and prompt rendering with prompts, completions and token usage. Use when a .NET project references `Microsoft.SemanticKernel`.
 ---
 
-## Reference (live)
+# axonpush + Semantic Kernel (.NET)
 
-Before applying this integration, fetch the latest README from the `axonpush/sdks` monorepo to capture any recent API changes:
+Docs: https://docs.axonpush.xyz/sdk-dotnet/semantic-kernel/
 
-- `https://raw.githubusercontent.com/axonpush/sdks/master/packages/dotnet/README.md`
-
-If the fetch fails (offline or rate-limited), fall back to the reference code below.
-
-# axonpush + Microsoft Semantic Kernel integration
-
-Integrate axonpush tracing into a .NET Semantic Kernel project.
-
-## What gets added
-
-- `AxonPushKernelBuilderExtensions.AddAxonPushTelemetry` on `IKernelBuilder` and a sibling extension on `IServiceCollection`.
-- Two `AppContext` switches flipped: `Microsoft.SemanticKernel.Experimental.GenAI.EnableOTelDiagnostics` and (when sensitive-data export is opted in) `...EnableOTelDiagnosticsSensitive`.
-- A registered `TracerProvider` listening to every `Microsoft.SemanticKernel.*` activity source, with the axonpush exporter attached via a `BatchActivityExportProcessor`.
-- Spans: `Kernel.InvokeAsync`, `chat.completions <model>` from the OpenAI or Azure OpenAI connector, plus a span per kernel function call. Each carries the OpenTelemetry GenAI semantic-convention attributes (`gen_ai.system`, `gen_ai.request.model`, `gen_ai.usage.input_tokens`, `gen_ai.usage.output_tokens`, `gen_ai.response.finish_reasons`).
-
-## Install
+## Install and configure
 
 ```bash
 dotnet add package AxonPush.SemanticKernel
 ```
 
-This pulls in `AxonPush` and `AxonPush.Otel` transitively.
+Configuration comes from the environment (`AxonPushOptions.FromEnvironment()`), then your callback: `AXONPUSH_API_KEY` (a key with `events:publish`), `AXONPUSH_CHANNEL_ID` (the default channel works; `apps_list` then `channels_list`), optional `AXONPUSH_BASE_URL` (self-host) and `AXONPUSH_ENVIRONMENT` (an existing slug). Keep the key in the app's secret store, never in source. No tenant id is needed.
 
-## Reference Code
+## Wire it
+
+Kernel builder:
 
 ```csharp
-using Microsoft.SemanticKernel;
 using AxonPush.SemanticKernel;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.SemanticKernel;
+using OpenTelemetry.Trace;
 
 var builder = Kernel.CreateBuilder();
-
-builder.AddAzureOpenAIChatCompletion(
-    deploymentName: Environment.GetEnvironmentVariable("AZURE_OPENAI_DEPLOYMENT")!,
-    endpoint: Environment.GetEnvironmentVariable("AZURE_OPENAI_ENDPOINT")!,
-    apiKey: Environment.GetEnvironmentVariable("AZURE_OPENAI_API_KEY")!);
-
+builder.AddAzureOpenAIChatCompletion(deployment, endpoint, apiKey);
 builder.AddAxonPushTelemetry(
-    client =>
-    {
-        client.ApiKey = Environment.GetEnvironmentVariable("AXONPUSH_API_KEY")!;
-        client.TenantId = Environment.GetEnvironmentVariable("AXONPUSH_TENANT_ID")!;
-        client.Environment = Environment.GetEnvironmentVariable("AXONPUSH_ENVIRONMENT") ?? "development";
-    },
+    client => { },
     exporter =>
     {
-        exporter.ChannelId = Environment.GetEnvironmentVariable("AXONPUSH_CHANNEL_ID")!;
-        exporter.ServiceName = "my-semantic-kernel-app";
+        exporter.ChannelId = Environment.GetEnvironmentVariable("AXONPUSH_CHANNEL_ID");
+        exporter.ServiceName = "support-copilot";
     });
-
 var kernel = builder.Build();
+using var tracerProvider = kernel.Services.GetRequiredService<TracerProvider>();
 ```
 
-In a hosted app (`Host.CreateApplicationBuilder`), use the sibling extension on `IServiceCollection`:
+The `TracerProvider` is a lazy singleton: resolve it once after building, or nothing subscribes to the Semantic Kernel sources. Disposing it on shutdown flushes buffered spans.
 
-```csharp
-builder.Services.AddAxonPushTelemetryForSemanticKernel(
-    client => { /* ... */ },
-    exporter => { /* ... */ });
-```
+Generic host (`Host.CreateApplicationBuilder`): call `builder.Services.AddAxonPushTelemetryForSemanticKernel(client => { }, exporter => { ... })` and resolve `TracerProvider` from `host.Services`.
 
-To forward prompts and completions as span events (sensitive), opt in explicitly:
+Set the environment on the client options (`client.Environment`, sent as a header), not on the exporter's `Environment`, which the API rejects in the event body. Exporter options: `ChannelId`, `ServiceName`, `ServiceVersion`.
 
-```csharp
-builder.AddAxonPushTelemetry(client => { /* ... */ }, exporter => { /* ... */ }, enableSensitiveData: true);
-```
+## What gets recorded
 
-## Steps
+The call flips Semantic Kernel's GenAI diagnostic switches, including the sensitive one, so spans for chat completions (`Microsoft.SemanticKernel.Connectors.*`), kernel function invocations and prompt rendering carry prompts, completions, model, finish reasons and token usage. There is no option to turn prompt capture off and this exporter has no extra redaction keys: only credentials are masked. Tell the user that prompts and completions are stored.
 
-1. Add the NuGet package: `dotnet add package AxonPush.SemanticKernel`.
-2. Add `AXONPUSH_API_KEY`, `AXONPUSH_TENANT_ID`, `AXONPUSH_CHANNEL_ID`, and (optionally) `AXONPUSH_ENVIRONMENT` to the project's secret store. Use `dotnet user-secrets` locally and the host's secret manager (Azure Key Vault, etc.) in production.
-3. Call `builder.AddAxonPushTelemetry(...)` in the same place that constructs the kernel. Do this before any kernel function is invoked so the GenAI diagnostic switches are set before Semantic Kernel JITs its diagnostic helpers.
-4. Verify in the axonpush UI that spans land on the configured channel within a few seconds of running a chat completion.
-5. Decide whether to enable sensitive-data export. Off by default; only flip it on for environments where it is safe to log raw prompts and completions.
+If the app already exports OpenTelemetry, do not also add `dotnet-otel` GenAI spans for the same calls.
 
-## Cross-Source Correlation (when both `dotnet-semantic-kernel` and `dotnet-otel` skills are applied)
+## Verify
 
-`AddAxonPushTelemetry` registers a `TracerProvider`. If the host already configures one (for ASP.NET Core, EF Core, HttpClient instrumentation, etc.) you have two providers, and the SK activity source needs to be attached to whichever provider you want to receive its spans.
-
-Recommended setup: call `AddAxonPushExporter` on your existing `TracerProviderBuilder` and add `"Microsoft.SemanticKernel*"` to its `AddSource` list, instead of calling `AddAxonPushTelemetry`. The Semantic Kernel switch needs to be flipped manually in that case:
-
-```csharp
-AppContext.SetSwitch("Microsoft.SemanticKernel.Experimental.GenAI.EnableOTelDiagnostics", true);
-
-using var tracerProvider = Sdk.CreateTracerProviderBuilder()
-    .AddSource("Microsoft.SemanticKernel*")
-    .AddAspNetCoreInstrumentation()
-    .AddHttpClientInstrumentation()
-    .AddAxonPushExporter(client => { /* ... */ }, exporter => { /* ... */ })
-    .Build();
-```
-
-Trace identifiers propagate naturally, so an HTTP request span and the Semantic Kernel spans rendered from inside it appear in one waterfall in the axonpush UI.
-
-## Fail-Open
-
-The exporter is fail-open by default. If axonpush is unreachable, export failures are logged at warning level and the OpenTelemetry SDK is told the export succeeded, so the kernel keeps responding to prompts. Set `AXONPUSH_FAIL_OPEN=false` (or `AxonPushOptions.FailOpen = false` in code) to surface failures to callers.
+Run one chat turn, then `traces_list` with `service=support-copilot` and `traces_get`. The .NET code here was not compiled while writing this skill; build the project after editing.
