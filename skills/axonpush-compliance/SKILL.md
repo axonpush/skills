@@ -1,13 +1,14 @@
 ---
 name: axonpush-compliance
-description: Add declared tasks, human decision evidence, policy outcomes and notice delivery to an existing axonpush integration. Use when instrumenting an application's audit evidence; do not use to certify legal compliance or introduce a policy gateway.
+description: Add declared tasks, human decision evidence, policy outcomes and notice delivery to an existing axonpush integration with the SDK evidence recorders (Python, TypeScript, .NET). Use when instrumenting an application's audit evidence; do not use to certify legal compliance or to put a policy gateway in front of model calls.
 ---
 
 # Instrument audit evidence
 
 Inspect the installed SDK and its documentation before editing. The evidence
-helpers are available in the audit-platform feature release; do not assume an
-older published SDK contains them. Use the project's configured API endpoint,
+recorders ship in Python `axonpush` 0.0.20+, `@axonpush/sdk` 0.0.13+ and .NET
+`AxonPush` 0.0.7+; upgrade an older package rather than hand-rolling the events.
+Tracing should already be set up (`axonpush-integrate`). Use the project's configured API endpoint,
 including a customer's licensed self-host endpoint, rather than replacing it
 with the hosted service.
 
@@ -77,9 +78,11 @@ When fulfilling a verified erasure case, distinguish immediate access revocation
 from background physical cleanup; keep the case pending until reconciliation
 reports ready. Anonymous public request forms are not identity verification.
 
-Downloaded bundles may be checked offline with `axonpush verify-evidence` and
-packs with `axonpush verify-pack`. Supply a seal checkpoint or issuer public key
-obtained through an independent trusted channel. The matching SDK repository
+Downloaded archive segments may be checked offline with `axonpush verify-evidence`
+and evidence packs with `axonpush verify-pack`. Both are subcommands of the
+self-hosted axonpush server binary, not of the SDK packages (the SDK `axonpush`
+command only runs `axonpush workflow ...`). Supply a seal checkpoint or issuer public key
+obtained through an independent trusted channel. The SDK repository
 publishes `spec/evidence/v1` with event and manifest schemas and format details.
 Framework lifecycle capture is opt-in with an actual declared goal; consult the
 installed integration's API. Never substitute an agent handoff for a completed

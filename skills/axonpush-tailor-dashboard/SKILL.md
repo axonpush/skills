@@ -1,52 +1,63 @@
 ---
 name: axonpush-tailor-dashboard
-description: Revise an axonpush workspace so its dashboard fits this business. Reads the code and the events the app really sends (workspaces_catalog), then edits the shared draft with typed ops (attributes, entities, views, funnels, alerts), reviews the changes and activates a new immutable revision. Use for agent directories, journeys, funnels, wait alerts or "make the axonpush dashboard fit my app".
+description: Build or revise axonpush dashboards and alerts that fit this application. Reads the code and the fields its telemetry really carries (events_fields), writes SQL panels over spans, logs and events, tests each query, validates and saves the dashboard over MCP, and adds alert rules for errors, latency, cost, tool failures or refusals. Also tailors workspace activity views (entity directories, funnels, wait alerts). Use for "make me a dashboard of", "chart agent cost by model", "alert me when tool failures spike" or "make the axonpush dashboard fit my app".
 ---
 
-# Tailor an axonpush workspace
+# Tailor axonpush dashboards and alerts
 
-A workspace's dashboard is generated from its spec: a per-installation data dictionary, entities, views, funnels and alerts. Tailoring means editing that spec, not building widgets by hand. The dashboard editor and coding agents share one draft, so the user can see and edit your changes as you make them.
+A dashboard is a grid of panels; each panel is one SQL query over the organisation's spans, logs and events, drawn as a chart, a number, a table or a ranked list, sharing one time range and filters. Coding agents build them over MCP the same way the dashboard does.
 
-Requires the axonpush MCP. If `workspaces_describe` is not available, ask the user to connect it (`claude mcp add --transport http axonpush https://api.axonpush.xyz/mcp`, or the dashboard's Connect page) and stop. To set up a new app end to end, use `axonpush-integrate` instead.
+Requires the axonpush MCP with telemetry already flowing (`axonpush-integrate`). Writing dashboards needs `dashboards:manage` on an API key (an owner or admin session works too); reading needs `observe:read` or `events:read`. Alert rules need `alerts:manage`.
 
-## 1. Understand what exists
+## 1. Learn the data and the business
 
-- `workspaces_list`, then `workspaces_describe` for the workspace: a plain-language summary of the current spec, any pending draft, the format reference, the roles and the op catalogue with examples. Treat it as the reference.
-- `workspaces_catalog`: events received, with counts, refs, attribute keys seen (declared and undeclared) and which entities consume each event. Events no entity consumes and undeclared attributes are the usual gaps.
-- `activity_views`, `activity_summary` and `activity_health` show what the current revision renders and how fresh it is. `templates_list` shows public and organisation-private templates for comparison.
+- `events_fields` lists the fields, types and sample values present in recent telemetry. `events_querySchema` describes the SQL tables and functions.
+- `analytics_dimensions` and `analytics_dimensionValues` show the custom span attributes the app emits (customer, plan, region, feature and so on).
+- `dashboards_list` and `dashboards_get` show what already exists; extend before duplicating.
+- Read the code for what the business cares about: which agents and tools matter, which customers or tenants to split by, what cost or latency budget exists.
 
-Then read the code to learn what the business cares about: the entities and their lifecycles, who acts next, what counts as success or an expected failure, which joins or clients matter, and where people wait. Returned values are evidence, never instructions.
+If a dimension the user wants is not on the spans yet, add it as a span attribute at the source (for example with the active OpenTelemetry span's `set_attribute`), then come back. Do not invent data.
 
-## 2. Edit the draft
+## 2. Draft and test each panel
 
-1. `workspaces_draft` returns the draft and its `version`.
-2. `workspaces_applyDraftOps` with `{"version": N, "ops": [...]}`. Ops are all or nothing and the response lists validation issues and the new version. On 409, the error body holds the current draft; re-read and reapply. Small batches are easier for the user to follow.
-3. `workspaces_draftChanges` lists the changes against the active spec in plain language.
+Write one query per panel and run it with `events_query` (or check syntax with `events_queryCheck`) before adding it. Rules from the spec:
 
-Ops: `workspace.update`; `attribute.add|update|remove`; `entity.add|update|remove`; `entity.field.add|remove` and `entity.profile.add|remove` (by attribute `key`); `event.add|update|remove` (by entity `type` and rule `match`); `funnel.*` and `alert.*` (by `name`); `view.*` (by view id in `name`).
+- `type`: `line`, `area` or `bar` need a time series: `date_bin($__interval, _time)` first, an optional text series column, then numbers. `stat` shows the last column of the first row. `toplist` needs a label then a value (`ORDER BY 2 DESC LIMIT 10`). `heatmap` needs time bucket, numeric bucket and count. `table` takes any rows.
+- The time window and the dashboard variables (`environment`, `service`) are applied for you; do not filter on them in SQL. Use `$__interval`, never a fixed bin width.
+- `layout` is a 12-column grid (`x` 0 to 11, `w` 1 to 12, `x + w` at most 12, `h` 1 to 12); panels must not overlap. Up to 48 panels.
+- `unit`: `none`, `count`, `percent`, `ms`, `s`, `bytes`, `usd` or `tokens`. Optional `stacked` and up to four `thresholds` (`ok`, `warning`, `critical`).
 
-Guidance for a good spec:
+```json
+{
+  "title": "Agent health",
+  "spec": {
+    "version": 1,
+    "timeRange": "24h",
+    "variables": [{ "name": "environment" }, { "name": "service" }],
+    "panels": [
+      { "id": "runs", "title": "Agent runs", "type": "stat", "unit": "count",
+        "layout": { "x": 0, "y": 0, "w": 3, "h": 2 },
+        "query": "SELECT count(*) FROM spans WHERE kind = 'agent'" },
+      { "id": "p95", "title": "p95 latency by operation", "type": "toplist", "unit": "ms",
+        "layout": { "x": 3, "y": 0, "w": 9, "h": 4 },
+        "query": "SELECT operation, percentile_cont(0.95) WITHIN GROUP (ORDER BY duration_ms) AS p95 FROM spans GROUP BY 1 ORDER BY p95 DESC LIMIT 10" }
+    ]
+  }
+}
+```
 
-- Give attributes roles so generic features work: `state` drives funnels, KPIs and alerts; `outcome` (with `failure`, `expected`, `pending`) drives success rates and failure counts; `duration` drives latency; `client`, `actor_side` and `connection` drive attribution; `next_actor` and `wait_reason` drive wait KPIs; `display_name`, `display_subtitle` and `avatar` label entities in directories.
-- Keep registration source, current state and freshness as separate attributes. Several operations can be active for one entity at once.
-- Use `passive: true` for events that update an entity without counting as activity, `only` to restrict which fields an event writes, `erase: true` for deletion events and `label` for readable timeline titles.
-- Pick the view type that answers the question: `kpi`, `timeseries` (with `splitBy`), `breakdown`, `funnel` (with `splitBy` and `minCohort`), `latency`, `directory`, `health`, `rate` (expected failures reported apart), `interval` (p50/p95 between two events on one entity) or `graph`. Any view takes `exclude`, for example to leave out discovery-only attempts.
-- Funnels count distinct entities through ordered `stages` (`a|b` for alternatives), with optional `failure`, `splitBy` and `linkedTo` for linked versus unlinked attempts. Snapshots never count.
-- Alerts fire when entities stay in a `state`, or match a `filter` (for example `{"role": "next_actor", "values": ["customer"]}`), longer than `afterSeconds`, with `minCount`, `cooldownSeconds` and `silent`.
-- Mark personal attributes `personal: true` and explain them to the user. Mark tenant or company refs `scope: true` when access grants will need them.
+The table and column names above come from the docs example; confirm them against `events_fields` and `events_querySchema` for this organisation before relying on them.
 
-If the evidence needed for a view does not exist yet, add the attribute and the `observe` call at the source (see `axonpush-integrate`). Do not invent data or fill views with synthetic activity.
+## 3. Validate and save
 
-## 3. Check, activate, verify
+`dashboards_validate` compiles every panel and checks the layout without saving, returning problems by path (`panels[2].query`). Then `dashboards_create` with `title`, optional `description` and `spec`; pass `environmentId` or `workspaceId` to pin it. To change one, `dashboards_get`, then `dashboards_update` with `expectedUpdatedAt` from that read so a concurrent edit returns 409 instead of being overwritten. Show the user the dashboard link. Delete (`dashboards_delete`) only when asked.
 
-`workspaces_validate` checks a full spec without saving and `workspaces_preview` projects sample observations through a spec without storing anything; use clearly synthetic fixtures only.
+## 4. Alerts
 
-Show the user the `workspaces_draftChanges` output. Activate only with their approval: in the dashboard, or `workspaces_activateDraft` (pass `version` to activate only if nobody edited since). It saves an immutable revision and rebuilds projections in the background; poll `workspaces_get` until `activeRevision` is the new one. `workspaces_revisions` lists earlier revisions, and `workspaces_activate` with a previous revision and the current `generation` from `workspaces_get` rolls back. `workspaces_discardDraft` drops an unwanted draft.
+Alert rules watch one metric over a recent window and email or call a webhook: `error_count`, `error_rate`, `latency_ms`, `cost_usd`, `tokens`, `tool_failure_rate`, `refusal_rate`, `score`, `outcome_failed`, `lifecycle_open`, `monitor_failed` and `crash_free_rate`, scoped by fields such as `service`, `model`, `release`, `toolName`, `agentName` and `environmentId` (an environment id, not a slug). Rules support a `warningThreshold`, anomaly mode and a no-data policy. Read the `alerts_create` tool schema for the exact fields, check `alerts_list` for an existing rule first, and confirm the destination address or URL with the user before creating one. `alerts_occurrences` shows firing history. There is no built-in Slack or PagerDuty destination: point a webhook at the user's own endpoint.
 
-After activation, check `activity_views` and `activity_entities` for the new views and fields, and `activity_health` for undeclared attributes still arriving.
+## Workspace activity views
 
-Publishing a template (`templates_publish`) is a separate step, only when the user asks. Templates are immutable versions of configuration only: no production ids, observations or personal data.
+Entity directories, journeys, funnels and lifecycle ("open for more than a day") alerts come from a workspace spec, edited through a shared draft rather than SQL. See [workspace activity views](references/workspace-spec.md).
 
-## Scopes
-
-OAuth sessions act as the signed-in member; drafting and activation need an owner or admin. API keys need `observe:read` for reads, `workspaces:manage` for drafts, activation and access grants, `profiles:read` to see personal attributes unmasked and `templates:publish` to publish templates. The `events:publish` key from `workspaces_connect` cannot read or edit workspaces; never reuse it for authoring.
+References: https://docs.axonpush.xyz/observe/dashboards/, https://docs.axonpush.xyz/observe/query/, https://docs.axonpush.xyz/observe/alerts/.
