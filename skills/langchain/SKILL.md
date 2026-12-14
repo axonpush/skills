@@ -1,97 +1,68 @@
 ---
 name: langchain
-description: Wire axonpush tracing into a Python LangChain or LangGraph project via `AxonPushCallbackHandler`. Use when the user wants chain, LLM, and tool lifecycle events from any chain, agent executor, or LangGraph graph invoked with `.invoke()`.
+description: Trace a Python LangChain or LangGraph app with axonpush using `AxonPushCallbackHandler` (or `AsyncAxonPushCallbackHandler`). Captures chain, model and tool calls in full (messages, tool arguments and results, tokens) on one trace, joined to the active OpenTelemetry request span. Use when the project imports `langchain`, `langchain_core` or `langgraph` and calls `.invoke()`/`.ainvoke()`/`.stream()`. For `create_deep_agent` use the deepagents skill.
 ---
 
-## Reference (live)
+# axonpush + LangChain / LangGraph (Python)
 
-Before applying this integration, fetch the latest README from the `axonpush/sdks` monorepo to capture any recent API changes:
+Docs: https://docs.axonpush.xyz/sdk/integrations/langchain/
 
-- Python skills: `https://raw.githubusercontent.com/axonpush/sdks/master/packages/python/README.md`
-- TypeScript skills: `https://raw.githubusercontent.com/axonpush/sdks/master/packages/typescript/README.md`
+## Install and configure
 
-Use the section relevant to this framework. If the fetch fails (offline, rate-limited), use the static reference code below as a fallback.
+Install `axonpush[langchain]` with the project's package manager (`uv add "axonpush[langchain]"`, `pip install`, `poetry add`). Tested with `langchain-core>=0.1,<0.4`.
 
-# axonpush + LangChain Integration
+Environment (git-ignored env file):
 
-Integrate axonpush tracing into a LangChain or LangGraph project.
+- `AXONPUSH_API_KEY`: a key with `events:publish` (see `axonpush-integrate` for the claim-link flow)
+- `AXONPUSH_CHANNEL_ID`: the channel to publish to; the default channel works (`apps_list` then `channels_list`, or the dashboard)
+- optional `AXONPUSH_BASE_URL` (self-host only; defaults to `https://api.axonpush.xyz`) and `AXONPUSH_ENVIRONMENT` (an existing environment slug)
 
-## What gets added
+No tenant or organisation id is needed: the key names its organisation.
 
-- `AxonPushCallbackHandler` that auto-traces chain/LLM/tool lifecycle events
-- Events: `chain.start`, `chain.end`, `llm.start`, `llm.end`, `tool.*.start`, `tool.end`
-- A small `axonpush_handler()` factory the user calls at each `.invoke()` site, which reads the active OpenTelemetry trace_id (when present) and binds the callback handler to it. This is what makes the dashboard waterfall include the backend HTTP span and the LangChain agent events together when the project is also OTel-instrumented (FastAPI/Flask/Django + the `otel-python` skill).
+## Wire it
 
-## Reference Code
+Create one client in a shared module the project already uses for infrastructure (for example `app/observability.py`), and a small factory that builds a handler per invocation:
 
 ```python
 import os
-from typing import Optional
 
 from axonpush import AxonPush
 from axonpush.integrations.langchain import AxonPushCallbackHandler
 
-axonpush_client = AxonPush(
-    api_key=os.environ["AXONPUSH_API_KEY"],
-    tenant_id=os.environ["AXONPUSH_TENANT_ID"],
-    base_url=os.environ.get("AXONPUSH_BASE_URL", "https://api.axonpush.xyz"),
-)
-
-
-def _current_otel_trace_id() -> Optional[str]:
-    """Return the active OTel span's trace_id (32-char hex), or None.
-
-    Soft-imports opentelemetry so this helper is harmless when the project
-    isn't OTel-instrumented. When OTel is active and a span is in scope
-    (e.g. inside a FastAPI request handler under FastAPIInstrumentor), the
-    axonpush events published from this request share their trace_id with
-    the backend HTTP span; both render in one waterfall in the dashboard.
-    """
-    try:
-        from opentelemetry import trace
-    except ImportError:
-        return None
-    span = trace.get_current_span()
-    ctx = span.get_span_context()
-    if not ctx.is_valid:
-        return None
-    return format(ctx.trace_id, "032x")
+axonpush_client = AxonPush()
 
 
 def axonpush_handler(agent_id: str = "my-agent") -> AxonPushCallbackHandler:
-    """Build a callback handler for one chain/agent invocation.
-
-    Construct it at each `.invoke()` call site rather than once at import
-    time, so it picks up the OTel trace_id of the *current* request. (A
-    module-level handler captures the trace_id of process startup, which
-    is meaningless.)
-    """
     return AxonPushCallbackHandler(
-        client=axonpush_client,
-        channel_id=os.environ["AXONPUSH_CHANNEL_ID"],
+        axonpush_client,
+        os.environ["AXONPUSH_CHANNEL_ID"],
         agent_id=agent_id,
-        trace_id=_current_otel_trace_id(),
     )
-
-# At each .invoke() / .ainvoke() call site:
-# result = chain.invoke(input, config={"callbacks": [axonpush_handler()]})
-# result = await agent.ainvoke(input, config={"callbacks": [axonpush_handler("researcher")]})
 ```
 
-## Steps
+At each call site:
 
-1. Install `axonpush[langchain]` with the project's package manager, e.g. `uv add "axonpush[langchain]"` (or the `pip install`/`poetry add` equivalent)
-2. Add `AXONPUSH_API_KEY`, `AXONPUSH_TENANT_ID`, `AXONPUSH_BASE_URL`, `AXONPUSH_CHANNEL_ID` to `.env`
-3. Pick a single shared module the project already uses for cross-cutting infra (e.g. `app/observability.py`, `app/utils/axonpush.py`). Write the `axonpush_client`, `_current_otel_trace_id`, and `axonpush_handler` definitions there. Do not duplicate the client across files; there should be exactly one `AxonPush(...)` constructor call in the project.
-4. At each `.invoke()` / `.ainvoke()` call site, import `axonpush_handler` and pass `config={"callbacks": [axonpush_handler("<descriptive-agent-id>")]}`. Use one agent_id per logical agent (e.g. `"researcher"`, `"writer"`) so the dashboard separates their event lanes.
-5. **Important: call the factory per invocation, not once at import.** `[axonpush_handler()]` (with parens at the call site) reads the current OTel trace_id; `[axonpush_handler]` (no parens) would pass the function object itself, breaking everything. Module-level `handler = AxonPushCallbackHandler(...)` is also wrong for the same reason: it pins to a single (invalid) trace_id forever.
+```python
+result = chain.invoke(inputs, config={"callbacks": [axonpush_handler("researcher")]})
+```
 
-## Cross-Source Correlation (when both `langchain` and `otel-python` skills are applied)
+Rules:
 
-The reference code above already supports this, so no extra wiring needed. With the `otel-python` skill in place, FastAPI / Flask / Django auto-instrumentation creates an HTTP span on every request, and `_current_otel_trace_id()` returns that span's trace_id. The LangChain events published by `axonpush_handler()` get tagged with the same trace_id. The axonpush dashboard renders both lanes in one waterfall.
+- Build the handler per invocation (`[axonpush_handler()]`, with parentheses). A handler binds its trace when constructed, adopting the active OpenTelemetry span's trace id when there is one, so a module-level handler would pin every run to one trace.
+- One `agent_id` per logical agent (`"researcher"`, `"writer"`) so runs and lanes separate in the dashboard.
+- Async code uses `AsyncAxonPush` with `AsyncAxonPushCallbackHandler`; a mismatched client drops events with a warning. `get_langchain_handler(client, channel_id, **kwargs)` picks the right class.
+- `client` and `channel_id` are positional; the rest (`agent_id`, `trace_id`, `metadata`, `mode` of `"background"`, `"sync"` or `"rq"`, `queue_size`, `shutdown_timeout`) are keyword-only.
 
-If the project isn't OTel-instrumented, `_current_otel_trace_id()` returns `None`, the SDK auto-generates a fresh trace_id, and you still get a clean per-invocation waterfall, just without the backend span attached.
+## What gets recorded
 
-## Fail-Open
+`chain.start/end/error`, `llm.start/end` (with `gen_ai.input.messages`, `gen_ai.output.messages`, system instructions, tool definitions, finish reasons, model and token usage), `llm.token` when streaming, and `tool.<name>.start` / `tool.end` / `tool.error` with arguments and results. LangChain run ids become span ids with parent links, so nested chains, LangGraph nodes (named from `langgraph_node`, with `langgraph_step` and `thread_id` in metadata) and sub-agents keep their hierarchy. Content is sent in full; only credentials and keys listed in `redact_keys` are masked.
 
-The SDK is fail-open by default (`fail_open=True`). If axonpush is unreachable, tracing callbacks are silently suppressed. The LangChain integration will never crash or block the user's application.
+When the app also exports OpenTelemetry (the `otel-python` skill), handlers built inside a request share the request's trace, so the HTTP span and the agent's model and tool calls render as one run.
+
+## Flush
+
+The handler publishes from a background queue. In serverless functions, scripts and tests, call `handler.flush(timeout=2.0)` (async: `await handler.aflush(timeout=2.0)`) before returning.
+
+## Verify
+
+Invoke the chain once, then `traces_list` with `agent=<agent_id>` and `traces_get` for the run. The SDK is fail-open: if axonpush is unreachable, the chain still runs.

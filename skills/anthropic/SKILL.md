@@ -1,65 +1,52 @@
 ---
 name: anthropic
-description: Wire axonpush tracing into a Python project that calls the Anthropic SDK (`anthropic` package, `client.messages.create`). Use when the user wants to observe Claude conversations, tool use, and tool results from a Python service.
+description: Trace Anthropic SDK calls in a Python app (`anthropic` package, `client.messages.create`) with axonpush using `AxonPushAnthropicTracer`. Records each request (messages, system prompt, tool definitions), the response, tool use blocks and token usage on one trace. Use when Python code calls Claude through the `anthropic` package directly, without an agent framework.
 ---
 
-## Reference (live)
+# axonpush + Anthropic SDK (Python)
 
-Before applying this integration, fetch the latest README from the `axonpush/sdks` monorepo to capture any recent API changes:
+Docs: https://docs.axonpush.xyz/sdk/integrations/anthropic/
 
-- Python skills: `https://raw.githubusercontent.com/axonpush/sdks/master/packages/python/README.md`
-- TypeScript skills: `https://raw.githubusercontent.com/axonpush/sdks/master/packages/typescript/README.md`
+## Install and configure
 
-Use the section relevant to this framework. If the fetch fails (offline, rate-limited), use the static reference code below as a fallback.
+Install `axonpush[anthropic]` (tested with `anthropic>=0.30.0,<2.0`). Environment: `AXONPUSH_API_KEY` (a key with `events:publish`), `AXONPUSH_CHANNEL_ID` (the default channel works; `apps_list` then `channels_list`), optional `AXONPUSH_BASE_URL` for self-host. No tenant id is needed.
 
-# axonpush + Anthropic/Claude Integration
+## Wire it
 
-Integrate axonpush tracing into a project using the Anthropic Python SDK.
-
-## What gets added
-
-- `AxonPushAnthropicTracer` that wraps `messages.create()` to trace conversations, tool use, and responses
-- Events: `conversation.turn`, `tool.*.start`, `agent.response`, `tool.result`
-
-## Reference Code (Sync)
+The tracer does not patch the Anthropic client; it makes the call for you and returns the response unchanged. Swap each call site:
 
 ```python
 import os
+
+import anthropic
 from axonpush import AxonPush
 from axonpush.integrations.anthropic import AxonPushAnthropicTracer
 
-axonpush_client = AxonPush(
-    api_key=os.environ["AXONPUSH_API_KEY"],
-    tenant_id=os.environ["AXONPUSH_TENANT_ID"],
-    base_url=os.environ.get("AXONPUSH_BASE_URL", "https://api.axonpush.xyz"),
-)
+anthropic_client = anthropic.Anthropic()
+tracer = AxonPushAnthropicTracer(AxonPush(), os.environ["AXONPUSH_CHANNEL_ID"], agent_id="support-bot")
 
-tracer = AxonPushAnthropicTracer(
-    client=axonpush_client,
-    channel_id=os.environ["AXONPUSH_CHANNEL_ID"],
-    agent_id="claude-agent",
+response = tracer.create_message(
+    anthropic_client,
+    model="claude-sonnet-4-5",
+    max_tokens=1024,
+    messages=[{"role": "user", "content": "Summarise this ticket."}],
 )
-
-# Instead of: response = anthropic_client.messages.create(model=..., messages=...)
-# Use:        response = tracer.create_message(anthropic_client, model=..., messages=...)
 ```
 
-## Reference Code (Async)
+Every keyword is forwarded to `messages.create`. Async code uses `AsyncAxonPush`, `anthropic.AsyncAnthropic()` and `await tracer.acreate_message(...)`. Keep the model names the project already uses.
 
-```python
-# Use AsyncAxonPush instead:
-# response = await tracer.acreate_message(async_anthropic_client, model=..., messages=...)
-```
+When the agent runs a tool and sends its result back, report it so the tool call closes: `tracer.send_tool_result(tool_use_id, result)` (async: `await tracer.asend_tool_result(...)`).
 
-## Steps
+`client` and `channel_id` are positional; `agent_id` (default `"claude"`), `trace_id`, `mode`, `queue_size`, `shutdown_timeout`, `max_pending` are keyword-only. Calls made inside an active OpenTelemetry span share its trace.
 
-1. Install `axonpush[anthropic]` with the project's package manager, e.g. `uv add "axonpush[anthropic]"` (or the `pip install`/`poetry add` equivalent)
-2. Add AXONPUSH_API_KEY, AXONPUSH_TENANT_ID, AXONPUSH_BASE_URL, AXONPUSH_CHANNEL_ID to .env
-3. Find files that call `client.messages.create()` (the Anthropic API)
-4. Add imports and create the tracer
-5. Replace `anthropic_client.messages.create(...)` with `tracer.create_message(anthropic_client, ...)`
-6. For tool results, add `tracer.send_tool_result(tool_use_id, result)` calls
+## What gets recorded
 
-## Fail-Open
+`conversation.turn` (request: model, messages, system instructions, tool definitions), `agent.response` (response, stop reason, token usage), `tool.<name>.start` per `tool_use` block and `tool.result` when you report the result. Content is sent in full under the OpenTelemetry GenAI names; only credentials and `redact_keys` are masked.
 
-The SDK is fail-open by default (`fail_open=True`). If axonpush is unreachable, tracing calls are silently suppressed. The Anthropic integration will never crash or block the user's application.
+## Flush
+
+`tracer.flush(timeout=2.0)` (async: `await tracer.aflush(timeout=2.0)`) before a serverless function or script returns; `close()` / `aclose()` on shutdown.
+
+## Verify
+
+Make one call, then `spans_list` with `kind: "model"` or `traces_get` for the run, and check the model, token counts and messages.

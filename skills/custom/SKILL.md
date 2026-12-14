@@ -1,59 +1,101 @@
 ---
 name: custom
-description: Send business observations and profile traits from a Python project to an axonpush workspace with `observe()` and `identify()`. Use for committed state transitions, joins, waits and outcomes that no framework integration captures, or when no supported framework applies.
+description: Trace a Python agent that has no supported framework integration (its own agent loop, or direct calls to OpenAI, Gemini, Bedrock, Mistral or a local model) with axonpush's OpenTelemetry-native `axonpush.telemetry` module, recording each model and tool call as a standard gen_ai span with content and token usage. Also covers `events.publish` for one-off agent events. Use when the code calls a model directly and no other axonpush skill fits.
 ---
 
-## Reference (live)
+# Trace custom Python agent code
 
-Before applying this integration, fetch the latest SDK README to capture recent API changes:
+Docs: https://docs.axonpush.xyz/sdk/telemetry/
 
-- `https://raw.githubusercontent.com/axonpush/sdks/master/packages/python/README.md` ("Agent operations" section)
+`axonpush.telemetry` reuses the app's own OpenTelemetry `TracerProvider` (or creates one), adds a batch processor and exports standard OTLP to `{AXONPUSH_BASE_URL}/v1/traces`. Spans follow the OpenTelemetry GenAI conventions, so they also work with any other OTLP backend.
 
-If the fetch fails, use the reference code below.
+Do not double-instrument: if a framework integration or an OpenTelemetry instrumentation library already records a model call, do not also wrap it.
 
-# Python observations
+## Install and configure
 
-`observe()` sends a metadata-only observation to a workspace. The workspace spec decides what it means: each entity whose type appears in `refs` and has a rule matching the event stores its declared fields from `attributes`, then applies the rule's `set` literals. `identify()` attaches profile traits (names, plans) to an entity.
+Install `axonpush[otel]`. Environment: `AXONPUSH_API_KEY` (a key with `events:publish`), optional `AXONPUSH_BASE_URL` (self-host), `AXONPUSH_CHANNEL_ID` (optional: without it, spans land in the app's `otlp-traces` channel). No tenant id is needed.
 
-The event names, ref types and attribute keys must exist in the workspace spec. Undeclared attribute keys are dropped and listed in the report's `dropped`. Build or extend the spec first with `axonpush-integrate` or `axonpush-tailor-dashboard`.
+## Configure once at startup
 
-## Reference code
+```python
+from axonpush.telemetry import configure_telemetry
+
+telemetry = configure_telemetry(service_name="my-agent", environment="prod")
+tracer = telemetry.tracer()
+```
+
+Every keyword is optional (`base_url`, `api_key`, `channel_id`, `service_name`, `environment`, `service_version`, `tracer_provider`, `client`, `redact_keys`). It attaches to an existing SDK `TracerProvider` instead of replacing it, and calling it twice for the same endpoint and channel is a no-op.
+
+## Wrap each model call
+
+```python
+from axonpush.telemetry import genai_span, record_genai_content, record_genai_response
+
+with genai_span(tracer, operation="chat", request_model="gpt-4o", system="openai", agent_name="support-agent") as span:
+    response = openai_client.chat.completions.create(model="gpt-4o", messages=messages, tools=tools)
+    usage = response.usage
+    record_genai_response(
+        span,
+        response_model=response.model,
+        finish_reasons=[c.finish_reason for c in response.choices],
+        input_tokens=usage.prompt_tokens,
+        output_tokens=usage.completion_tokens,
+    )
+    record_genai_content(
+        span,
+        input_messages=messages,
+        output_messages=[response.choices[0].message.model_dump()],
+        tool_definitions=tools,
+        handle=telemetry,
+    )
+```
+
+`genai_span` starts a CLIENT span named `"{operation} {request_model}"` with `gen_ai.operation.name`, `gen_ai.request.model`, `gen_ai.provider.name` (from `system`) and `gen_ai.agent.name`. `record_genai_response` also takes `reasoning_tokens`, `cache_read_tokens` and `cache_write_tokens`. Map the provider's response fields to these arguments; the example uses the OpenAI client.
+
+## Tool calls and the agent run
+
+Use the same tracer. Wrap the whole run in one span so model and tool calls nest under it:
+
+```python
+with tracer.start_as_current_span("invoke_agent support-agent") as run:
+    run.set_attribute("gen_ai.operation.name", "invoke_agent")
+    run.set_attribute("gen_ai.agent.name", "support-agent")
+    ...
+    with tracer.start_as_current_span(f"execute_tool {name}") as tool_span:
+        tool_span.set_attribute("gen_ai.operation.name", "execute_tool")
+        tool_span.set_attribute("gen_ai.tool.name", name)
+        result = run_tool(name, args)
+        record_genai_content(tool_span, tool_call_arguments=args, tool_call_result=result, handle=telemetry)
+```
+
+## Content
+
+`record_genai_content` records content in full. Only credentials (secret-named keys, Bearer tokens, JWTs, `ak_` keys, private keys, secret URL query values) and keys in `redact_keys` are masked. Ask the user before recording fields that hold personal data they do not want stored, and add those keys to `redact_keys`.
+
+## Flush
+
+The processor batches spans. Call `telemetry.flush()` at the end of each serverless invocation or script, and `telemetry.shutdown()` on exit.
+
+## One-off events
+
+For a discrete agent event that is not a span (a decision, a hand-off note), publish to the events API. It joins the active OpenTelemetry trace automatically:
 
 ```python
 import os
 from axonpush import AxonPush
 
-axonpush = AxonPush()  # reads AXONPUSH_API_KEY, AXONPUSH_BASE_URL and AXONPUSH_ENVIRONMENT
-WORKSPACE = os.environ["AXONPUSH_WORKSPACE_ID"]
-
-axonpush.observe(
-    WORKSPACE,
-    "ticket.solved",
-    refs={"ticket": ticket.id, "agent": agent.id},
-    attributes={"status": "solved", "handle_ms": handle_ms},
-    source_event_id=f"ticket:{ticket.id}:rev:{ticket.revision}",
+client = AxonPush()
+client.events.publish(
+    "refund.decided",
+    {"amount": 40, "reason": "duplicate charge"},
+    os.environ["AXONPUSH_CHANNEL_ID"],
+    agent_name="support-agent",
+    event_type="agent.message",
 )
-
-axonpush.identify(WORKSPACE, "customer", customer.id, {"display_name": customer.name, "plan": None})
 ```
 
-`observe` also takes `occurred_at`, `trace_id`, `span_id`, `environment`, `snapshot` and `source` (`{"ref": ..., "revision": ...}`); `observe_many` sends a list in batches of 100. `identify` merges traits restricted to the entity's `profile` keys, and `None` deletes a trait. `group` is the same call, for company-like entities. `AsyncAxonPush` has the same methods.
+`agent_name` is sent as `gen_ai.agent.name`, which groups the event under that agent. It is newer than the 0.0.22 changelog: if the installed `events.publish` has no `agent_name` parameter, pass `agent_id=` instead.
 
-## Steps
+## Verify
 
-1. Install `axonpush` with the project's package manager (`uv add axonpush`, `pip install axonpush` or `poetry add axonpush`). If the installed version has no `AxonPush.observe`, install from source: `uv add "axonpush @ git+https://github.com/axonpush/sdks.git@dev#subdirectory=packages/python"`.
-2. Make sure `AXONPUSH_API_KEY`, `AXONPUSH_BASE_URL`, `AXONPUSH_WORKSPACE_ID` and `AXONPUSH_ENVIRONMENT` are in the app's git-ignored env file. `workspaces_connect` returns them; do not ask the user to copy keys.
-3. Create the client once at module level.
-4. Call `observe` where each declared transition is committed, after the transaction commits, and `identify` where profile data changes.
-5. Send one test observation and confirm it in `workspaces_catalog` or `activity_timeline`.
-
-## Rules
-
-- Metadata only: opaque ids, bounded enum values, numbers, durations and timestamps. Never send prompts, model output, message bodies, tool arguments or results, documents, credentials, full URLs or raw exception text. Personal values belong only in attributes declared `personal: true`.
-- Reuse a stable `source_event_id` when the same fact may be retried, and pass the original `occurred_at` when sending late, so duplicates and late deliveries do not distort state.
-- Use `snapshot=True` when seeding current state from existing records. Snapshots update state without counting as activity or funnel progress.
-- Never call axonpush inside a business transaction, and never let a failed export change the response. For must-not-lose transitions, send from an outbox or background worker with retries.
-
-## Fail-open
-
-The SDK is fail-open by default (`fail_open=True`). If axonpush is unreachable, `observe` and `identify` return `None` instead of raising, so the application keeps working.
+Run one request, then `traces_list` with `agent=support-agent` and `traces_get`; `spans_list` with `kind: "model"` should show the model, token counts and messages.

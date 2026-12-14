@@ -1,28 +1,42 @@
 ---
 name: loguru
-description: Forward `loguru` log records into axonpush as structured events. Adds an `axonpush_sink` to the loguru logger so existing `logger.info(...)` calls publish events. Use when the Python project uses loguru (detected by `loguru` in pyproject.toml or requirements.txt).
+description: Forward Loguru records to axonpush as OpenTelemetry-shaped app.log events that join the active trace, with `create_axonpush_loguru_sink` and `logger.add(sink, serialize=True)`. Use when a Python project logs with loguru (`loguru` in pyproject.toml or requirements.txt).
 ---
 
-# axonpush + loguru integration
+# axonpush + Loguru
 
-## Reference (live)
+Docs: https://docs.axonpush.xyz/sdk/integrations/loguru/
 
-`https://raw.githubusercontent.com/axonpush/sdks/master/packages/python/README.md`, "loguru" section.
+## Install and configure
 
-## What gets added
+`pip install "axonpush[loguru]"` (tested with `loguru>=0.7,<1.0`). Environment: `AXONPUSH_API_KEY` (a key with `events:publish`) and `AXONPUSH_CHANNEL_ID` (the default channel works; find it with `apps_list` then `channels_list`). Optional `AXONPUSH_BASE_URL` for self-host.
 
-- `axonpush.integrations.loguru.axonpush_sink` registered as a loguru sink.
-- Each `logger.info(...)`, `logger.error(...)`, etc. becomes an event with `eventType: "app.log"` and `payload: { level, message, extra, exception }`.
-
-## Static reference
+## Add the sink
 
 ```python
-from loguru import logger
-from axonpush.integrations.loguru import axonpush_sink
+import os
 
-logger.add(axonpush_sink, level="INFO")  # reads AXONPUSH_* env vars
+from loguru import logger
+from axonpush import AxonPush
+from axonpush.integrations.loguru import create_axonpush_loguru_sink
+
+client = AxonPush()
+sink = create_axonpush_loguru_sink(
+    client=client,
+    channel_id=os.environ["AXONPUSH_CHANNEL_ID"],
+    service_name="my-api",
+)
+logger.add(sink, serialize=True)
 ```
+
+`serialize=True` is required: the sink parses Loguru's JSON record and cannot recover structured fields from a formatted message. Every argument is keyword-only; `client` and `channel_id` are required. Other options: `source` (`"app"` gives `app.log`, `"agent"` gives `agent.log`), `service_version`, `environment`, `agent_id`, `mode` (`"background"` default or `"sync"`), `queue_size`, `shutdown_timeout`.
+
+Keyword arguments and `logger.bind(...)` context become `attributes`; exceptions add `exception.type` and `exception.message`. Records logged inside a traced request carry its trace id.
+
+## Flush
+
+`logger.remove()` closes the sink and drains its queue. On serverless hosts or short scripts, call it (or `sink.flush()`) before exit. The client stays owned by the caller.
 
 ## Verify
 
-`logger.info("hello from loguru")` should appear in the dashboard within a few seconds.
+`logger.info("hello from loguru", user_id=42)` then check `events_search` or the run's trace.

@@ -1,67 +1,51 @@
 ---
 name: crewai
-description: Wire axonpush tracing into a Python CrewAI project (`crewai` package). Use when the user wants to observe crew lifecycle, agent steps, tool calls, and task completion across a multi-agent CrewAI workflow.
+description: Trace a Python CrewAI project (`crewai` package) with axonpush using `AxonPushCrewCallbacks` as the crew's step and task callbacks. Records crew start and end, agent steps, tool calls with arguments and results, and task outputs on one trace. Use when the project imports `crewai` and calls `crew.kickoff()`.
 ---
 
-## Reference (live)
+# axonpush + CrewAI (Python)
 
-Before applying this integration, fetch the latest README from the `axonpush/sdks` monorepo to capture any recent API changes:
+Docs: https://docs.axonpush.xyz/sdk/integrations/crewai/
 
-- Python skills: `https://raw.githubusercontent.com/axonpush/sdks/master/packages/python/README.md`
-- TypeScript skills: `https://raw.githubusercontent.com/axonpush/sdks/master/packages/typescript/README.md`
+## Install and configure
 
-Use the section relevant to this framework. If the fetch fails (offline, rate-limited), use the static reference code below as a fallback.
+Install `axonpush[crewai]` (`uv add "axonpush[crewai]"` or equivalent). CrewAI needs Python 3.11 or newer; tested with `crewai>=0.50.0,<2.0`.
 
-# axonpush + CrewAI Integration
+Environment: `AXONPUSH_API_KEY` (a key with `events:publish`), `AXONPUSH_CHANNEL_ID` (the default channel works; `apps_list` then `channels_list`), optional `AXONPUSH_BASE_URL` for self-host. No tenant id is needed.
 
-Integrate axonpush tracing into a CrewAI project.
-
-## What gets added
-
-- `AxonPushCrewCallbacks` with manual callback methods for crew lifecycle
-- Events: `crew.start`, `crew.end`, `agent.step`, `tool.*.start`, `tool.*.end`, `task.complete`
-
-## Reference Code
+## Wire it
 
 ```python
 import os
+
+from crewai import Crew
 from axonpush import AxonPush
 from axonpush.integrations.crewai import AxonPushCrewCallbacks
 
-axonpush_client = AxonPush(
-    api_key=os.environ["AXONPUSH_API_KEY"],
-    tenant_id=os.environ["AXONPUSH_TENANT_ID"],
-    base_url=os.environ.get("AXONPUSH_BASE_URL", "https://api.axonpush.xyz"),
-)
+axonpush_client = AxonPush()
 
-axonpush_callbacks = AxonPushCrewCallbacks(
-    client=axonpush_client,
-    channel_id=os.environ["AXONPUSH_CHANNEL_ID"],
-    agent_id="crewai",
-)
 
-# Usage:
-# axonpush_callbacks.on_crew_start()
-# crew = Crew(
-#     agents=[...],
-#     tasks=[...],
-#     step_callback=axonpush_callbacks.on_step,
-#     task_callback=axonpush_callbacks.on_task_complete,
-# )
-# result = crew.kickoff()
-# axonpush_callbacks.on_crew_end(result)
+def run_crew(inputs: dict):
+    callbacks = AxonPushCrewCallbacks(axonpush_client, os.environ["AXONPUSH_CHANNEL_ID"], agent_id="crew")
+    crew = Crew(
+        agents=[...],
+        tasks=[...],
+        step_callback=callbacks.on_step,
+        task_callback=callbacks.on_task_complete,
+    )
+    callbacks.on_crew_start()
+    result = crew.kickoff(inputs=inputs)
+    callbacks.on_crew_end(result)
+    callbacks.flush(timeout=2.0)
+    return result
 ```
 
-## Steps
+CrewAI has no crew-level hook, so `on_crew_start()` and `on_crew_end(result)` bracket the run yourself. Build one callbacks object per kickoff so each run is its own trace. The integration is sync-only and takes an `AxonPush`. `client` and `channel_id` are positional; `agent_id` (a fallback; steps are attributed to the step's own agent name), `trace_id`, `mode`, `queue_size` and `shutdown_timeout` are keyword-only.
 
-1. Install `axonpush[crewai]` with the project's package manager, e.g. `uv add "axonpush[crewai]"` (or the `pip install`/`poetry add` equivalent)
-2. Add AXONPUSH_API_KEY, AXONPUSH_TENANT_ID, AXONPUSH_BASE_URL, AXONPUSH_CHANNEL_ID to .env
-3. Find the file where `Crew(...)` is instantiated
-4. Add imports and create the callbacks object
-5. Add `step_callback=axonpush_callbacks.on_step` and `task_callback=axonpush_callbacks.on_task_complete` to `Crew()`
-6. Add `axonpush_callbacks.on_crew_start()` before `crew.kickoff()`
-7. Add `axonpush_callbacks.on_crew_end(result)` after
+## What gets recorded
 
-## Fail-Open
+`crew.start`, `agent.step` (thoughts), `tool.<name>.start` and `tool.<name>.end` with arguments and results, `task.complete` with the task output, and `crew.end`. Content is sent in full; only credentials and `redact_keys` are masked.
 
-The SDK is fail-open by default (`fail_open=True`). If axonpush is unreachable, tracing callbacks are silently suppressed. The CrewAI integration will never crash or block the user's application.
+## Verify
+
+Kick off the crew once, then `traces_list` with `agent=crew` (or the agent role names) and `traces_get`.

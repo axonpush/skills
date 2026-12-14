@@ -1,70 +1,56 @@
 ---
 name: deepagents
-description: Wire axonpush tracing into a Python project using LangChain Deep Agents (`deepagents` package, `create_deep_agent`). Use when the user wants planning, subagent, filesystem, sandbox, and tool lifecycle events from a deep-agent workflow.
+description: Trace a Python LangChain Deep Agents project (`deepagents`, `create_deep_agent`) with axonpush using `AxonPushDeepAgentHandler`. Records planning (`write_todos`), sub-agent hand-offs (`task`), virtual filesystem and sandbox tool calls as distinct events, plus every model and tool call in full, on one trace. Use when the project imports `deepagents`.
 ---
 
-## Reference (live)
+# axonpush + Deep Agents (Python)
 
-Before applying this integration, fetch the latest README from the `axonpush/sdks` monorepo to capture any recent API changes:
+Docs: https://docs.axonpush.xyz/sdk/integrations/deepagents/
 
-- Python skills: `https://raw.githubusercontent.com/axonpush/sdks/master/packages/python/README.md`
-- TypeScript skills: `https://raw.githubusercontent.com/axonpush/sdks/master/packages/typescript/README.md`
+Deep Agents run on LangGraph, so this is a LangChain callback handler (see the `langchain` skill for the shared behaviour) that also knows what the built-in tools mean.
 
-Use the section relevant to this framework. If the fetch fails (offline, rate-limited), use the static reference code below as a fallback.
+## Install and configure
 
-# axonpush + Deep Agents Integration
+Install `axonpush[deepagents]` (`uv add "axonpush[deepagents]"` or equivalent). Python 3.11 or newer.
 
-Integrate axonpush tracing into a project using LangChain Deep Agents (`deepagents` package).
+Environment: `AXONPUSH_API_KEY` (a key with `events:publish`), `AXONPUSH_CHANNEL_ID` (the default channel works; `apps_list` then `channels_list`), optional `AXONPUSH_BASE_URL` for self-host. No tenant id is needed.
 
-## What gets added
-
-- `AxonPushDeepAgentHandler` that auto-traces chain/LLM/tool lifecycle events with Deep Agent-specific awareness
-- Planning events: `planning.update`, `planning.complete` (when `write_todos` is called)
-- Subagent events: `subagent.spawn`, `subagent.complete` (when `task` tool delegates work)
-- Filesystem events: `filesystem.read`, `filesystem.write` (for `read_file`, `write_file`, `edit_file`, `ls`, `glob`, `grep`)
-- Sandbox events: `sandbox.execute` (for `execute` tool)
-- Standard events: `chain.start/end`, `llm.start/end`, `tool.*.start`, `tool.end`
-
-## Reference Code
+## Wire it
 
 ```python
 import os
+
 from deepagents import create_deep_agent
 from axonpush import AxonPush
 from axonpush.integrations.deepagents import AxonPushDeepAgentHandler
 
-axonpush_client = AxonPush(
-    api_key=os.environ["AXONPUSH_API_KEY"],
-    tenant_id=os.environ["AXONPUSH_TENANT_ID"],
-    base_url=os.environ.get("AXONPUSH_BASE_URL", "https://api.axonpush.xyz"),
-)
+axonpush_client = AxonPush()
 
-axonpush_handler = AxonPushDeepAgentHandler(
-    client=axonpush_client,
-    channel_id=os.environ["AXONPUSH_CHANNEL_ID"],
-    agent_id="deep-agent",
-)
+agent = create_deep_agent(tools=[my_tool], system_prompt="You are a research assistant.")
 
-agent = create_deep_agent(
-    tools=[],
-    system_prompt="You are a helpful assistant.",
-)
 
-# Run with axonpush tracing
-result = agent.invoke(
-    {"messages": [{"role": "user", "content": "Research AI frameworks"}]},
-    config={"callbacks": [axonpush_handler]},
-)
+def run(question: str):
+    handler = AxonPushDeepAgentHandler(
+        axonpush_client,
+        os.environ["AXONPUSH_CHANNEL_ID"],
+        agent_id="deep-agent",
+    )
+    return agent.invoke(
+        {"messages": [{"role": "user", "content": question}]},
+        config={"callbacks": [handler]},
+    )
 ```
 
-## Steps
+Build the handler per run so each run gets its own trace (it adopts the active OpenTelemetry trace when one is running). Async code uses `AsyncAxonPush` with `AsyncAxonPushDeepAgentHandler`; `get_deepagent_handler(client, channel_id, **kwargs)` picks the class from the client. `client` and `channel_id` are positional; `agent_id` (default `"deepagent"`), `trace_id`, `metadata`, `mode`, `queue_size` and `shutdown_timeout` are keyword-only.
 
-1. Install `axonpush[deepagents]` with the project's package manager, e.g. `uv add "axonpush[deepagents]"` (or the `pip install`/`poetry add` equivalent)
-2. Add AXONPUSH_API_KEY, AXONPUSH_TENANT_ID, AXONPUSH_BASE_URL, AXONPUSH_CHANNEL_ID to .env
-3. Find the main file where `create_deep_agent()` or `agent.invoke()` is called
-4. Add the imports and client initialisation (as module-level code)
-5. Add `config={"callbacks": [axonpush_handler]}` to `.invoke()` calls
+## What gets recorded
 
-## Fail-Open
+Chain, model and tool events as in the LangChain handler, with content in full. Built-in tools are classified: `write_todos` gives `planning.update` / `planning.complete`; `task` gives `subagent.spawn` (an `agent.handoff`) / `subagent.complete`; `read_file`, `ls`, `glob`, `grep` give `filesystem.read`; `write_file`, `edit_file` give `filesystem.write`; `execute` gives `sandbox.execute`. Sub-agent, tool and model events nest under the root graph run through parent span ids.
 
-The SDK is fail-open by default (`fail_open=True`). If axonpush is unreachable, tracing callbacks are silently suppressed. The Deep Agents integration will never crash or block the user's application.
+## Flush
+
+Call `handler.flush(timeout=2.0)` (async: `await handler.aflush(timeout=2.0)`) before a serverless function or script returns.
+
+## Verify
+
+Run the agent once, then `traces_list` with `agent=deep-agent` and `traces_get`; check that the sub-agent hand-off and tool calls are nested in the run.

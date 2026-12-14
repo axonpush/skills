@@ -1,62 +1,46 @@
 ---
 name: openai-agents
-description: Wire axonpush tracing into a Python project that uses the OpenAI Agents SDK (`Runner.run`). Async-only; uses `AsyncAxonPush`. Use when the user wants agent run, tool, and handoff events.
+description: Trace a Python OpenAI Agents SDK app (`openai-agents` package, `from agents import Agent, Runner`) with axonpush using `AxonPushRunHooks`. Records agent runs, every model call with messages and tokens, tool calls and hand-offs between agents on one trace. Async, uses `AsyncAxonPush`. Use when the project calls `Runner.run`.
 ---
 
-## Reference (live)
+# axonpush + OpenAI Agents SDK (Python)
 
-Before applying this integration, fetch the latest README from the `axonpush/sdks` monorepo to capture any recent API changes:
+Docs: https://docs.axonpush.xyz/sdk/integrations/openai-agents/
 
-- Python skills: `https://raw.githubusercontent.com/axonpush/sdks/master/packages/python/README.md`
-- TypeScript skills: `https://raw.githubusercontent.com/axonpush/sdks/master/packages/typescript/README.md`
+## Install and configure
 
-Use the section relevant to this framework. If the fetch fails (offline, rate-limited), use the static reference code below as a fallback.
+Install `axonpush[openai-agents]` (tested with `openai-agents>=0.1.0,<2.0`). Environment: `AXONPUSH_API_KEY` (a key with `events:publish`), `AXONPUSH_CHANNEL_ID` (the default channel works; `apps_list` then `channels_list`), optional `AXONPUSH_BASE_URL` for self-host. No tenant id is needed.
 
-# axonpush + OpenAI Agents SDK Integration
-
-Integrate axonpush tracing into a project using the OpenAI Agents SDK.
-
-## What gets added
-
-- `AxonPushRunHooks` that traces agent runs, tool calls, and handoffs
-- Events: `agent.run.start`, `agent.run.end`, `tool.*.start`, `tool.*.end`, `agent.handoff`
-
-## Reference Code
+## Wire it
 
 ```python
 import os
+
+from agents import Agent, Runner
 from axonpush import AsyncAxonPush
 from axonpush.integrations.openai_agents import AxonPushRunHooks
 
-axonpush_client = AsyncAxonPush(
-    api_key=os.environ["AXONPUSH_API_KEY"],
-    tenant_id=os.environ["AXONPUSH_TENANT_ID"],
-    base_url=os.environ.get("AXONPUSH_BASE_URL", "https://api.axonpush.xyz"),
-)
+axonpush_client = AsyncAxonPush()
+agent = Agent(name="research-agent", instructions="You are a research assistant.")
 
-axonpush_hooks = AxonPushRunHooks(
-    client=axonpush_client,
-    channel_id=os.environ["AXONPUSH_CHANNEL_ID"],
-)
 
-# Usage:
-# result = await Runner.run(agent, input="...", hooks=axonpush_hooks)
+async def run(question: str):
+    hooks = AxonPushRunHooks(axonpush_client, os.environ["AXONPUSH_CHANNEL_ID"])
+    result = await Runner.run(agent, question, hooks=hooks)
+    await hooks.flush(timeout=2.0)
+    return result
 ```
 
-## Steps
+`AxonPushRunHooks` subclasses the SDK's `RunHooks`, so it goes wherever `hooks=` is accepted (`Runner.run`, `Runner.run_streamed`). It needs an `AsyncAxonPush`; `mode="sync"` drops events. Build hooks per run so each run gets its own trace (they adopt the active OpenTelemetry trace when one is running). `client` and `channel_id` are positional; `agent_id` (fallback for unnamed agents), `trace_id`, `mode`, `max_pending` are keyword-only. Events carry each agent's own `name`, so multi-agent runs separate without configuration.
 
-1. Install `axonpush[openai-agents]` with the project's package manager, e.g. `uv add "axonpush[openai-agents]"` (or the `pip install`/`poetry add` equivalent)
-2. Add AXONPUSH_API_KEY, AXONPUSH_TENANT_ID, AXONPUSH_BASE_URL, AXONPUSH_CHANNEL_ID to .env
-3. Find the main file where Runner.run() is called
-4. Add the imports and AsyncAxonPush client (this SDK is async-only)
-5. Pass `hooks=axonpush_hooks` to `Runner.run()`
+## What gets recorded
 
-## Important
+`agent.run.start/end`, `llm.start/end` (messages, system instructions, tool definitions, response id, output and token usage), `tool.<name>.start/end` with arguments and results, and `agent.handoff` with `from_agent` and `to_agent`. Content is sent in full; only credentials and `redact_keys` are masked.
 
-- OpenAI Agents SDK is **async-only**, so use `AsyncAxonPush` (not `AxonPush`)
-- Make sure to close the client when done: `await axonpush_client.close()`
-- Or use `async with AsyncAxonPush(...) as client:` context manager
+## Flush
 
-## Fail-Open
+`await hooks.flush(timeout=2.0)` before returning from a serverless handler; `await hooks.close()` and `await axonpush_client.close()` on shutdown.
 
-The SDK is fail-open by default (`fail_open=True`). If axonpush is unreachable, tracing hooks are silently suppressed. The OpenAI Agents integration will never crash or block the user's application.
+## Verify
+
+Run once, then `traces_list` with `agent=research-agent` and `traces_get`; check model calls with `spans_list` and `kind: "model"`.
