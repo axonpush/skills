@@ -2,15 +2,19 @@
 # login.sh: browser-based axonpush authentication.
 # Usage: bash login.sh [app_url]   (default: https://app.axonpush.xyz)
 #
-# Picks a free port on 127.0.0.1, opens ${app_url}/wizard-auth?port=$PORT in
-# the user's browser, and waits up to 120s for a callback to
-#   /callback?api_key=...&tenant_id=...
-# On success prints {"api_key": "...", "tenant_id": "..."} to stdout.
+# Picks a free port on 127.0.0.1, opens ${app_url}/wizard-auth?port=$PORT&state=$STATE
+# in the user's browser, and waits up to 120s for a callback to
+#   /callback?api_key=...&tenant_id=...&state=...
+# A callback whose state does not match is rejected, so another page cannot
+# plant a key in this listener. On success prints
+# {"api_key": "...", "tenant_id": "..."} to stdout. The key has the scopes
+# events:publish, events:read and observe:read. Save it to the app's
+# git-ignored env file; never echo it into a shared log.
 #
 # Exit codes:
 #   0  success
 #   1  timeout / missing fields
-#   2  no listener tool available (python3 and nc both missing)
+#   2  no listener tool available (python3 required)
 
 set -euo pipefail
 
@@ -18,40 +22,23 @@ APP_URL="${1:-https://app.axonpush.xyz}"
 TIMEOUT=120
 
 # ---- prereq probe -----------------------------------------------------------
-have_python=0; have_nc=0
-command -v python3 >/dev/null 2>&1 && have_python=1
-command -v nc      >/dev/null 2>&1 && have_nc=1
-if (( have_python == 0 && have_nc == 0 )); then
-  echo "login.sh: neither 'python3' nor 'nc' found; cannot run callback listener." >&2
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "login.sh: 'python3' is required for the callback listener." >&2
   exit 2
 fi
 
 # ---- pick a free port -------------------------------------------------------
-pick_port() {
-  if (( have_python )); then
-    python3 - <<'PY'
+PORT=$(python3 - <<'PY'
 import socket
 s = socket.socket()
 s.bind(("127.0.0.1", 0))
 print(s.getsockname()[1])
 s.close()
 PY
-  else
-    # Fallback: try random ports until one binds.
-    local p
-    for _ in $(seq 1 50); do
-      p=$(( (RANDOM % 20000) + 30000 ))
-      if ! (echo > "/dev/tcp/127.0.0.1/$p") >/dev/null 2>&1; then
-        echo "$p"; return 0
-      fi
-    done
-    echo "login.sh: could not find a free port" >&2
-    exit 1
-  fi
-}
-
-PORT=$(pick_port)
-AUTH_URL="${APP_URL}/wizard-auth?port=${PORT}"
+)
+STATE=$(python3 -c 'import secrets; print(secrets.token_urlsafe(32))')
+export AXONPUSH_LOGIN_STATE="$STATE"
+AUTH_URL="${APP_URL}/wizard-auth?port=${PORT}&state=${STATE}"
 RESULT_FILE=$(mktemp)
 trap 'rm -f "$RESULT_FILE"' EXIT
 
@@ -103,7 +90,7 @@ AXONPUSH_ERR_HTML=$(page error "That didn't finish" "No credentials arrived. Run
 LISTENER_PID=""
 start_python_listener() {
   python3 - "$PORT" "$RESULT_FILE" <<'PY' &
-import json, os, socket, sys, urllib.parse
+import hmac, json, os, sys, urllib.parse
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 port = int(sys.argv[1])
@@ -112,6 +99,7 @@ out_path = sys.argv[2]
 OK_HTML = os.environ["AXONPUSH_OK_HTML"].encode()
 WAIT_HTML = os.environ["AXONPUSH_WAIT_HTML"].encode()
 ERR_HTML = os.environ["AXONPUSH_ERR_HTML"].encode()
+STATE = os.environ["AXONPUSH_LOGIN_STATE"]
 
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a, **kw):
@@ -122,7 +110,8 @@ class H(BaseHTTPRequestHandler):
             q = urllib.parse.parse_qs(u.query)
             api_key = (q.get("api_key") or [""])[0]
             tenant_id = (q.get("tenant_id") or [""])[0]
-            if api_key and tenant_id:
+            state = (q.get("state") or [""])[0]
+            if api_key and tenant_id and hmac.compare_digest(state, STATE):
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.end_headers()
@@ -149,47 +138,7 @@ PY
   LISTENER_PID=$!
 }
 
-start_nc_listener() {
-  # Loop accepting connections; on each request, parse the GET line, write
-  # response, and stop once we capture credentials.
-  (
-    while :; do
-      req=$( { printf 'HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n%s' "$AXONPUSH_WAIT_HTML"; } \
-        | nc -l -p "$PORT" -q 1 2>/dev/null | head -n 1 || true)
-      [[ -z "$req" ]] && continue
-      # req looks like: GET /callback?api_key=X&tenant_id=Y HTTP/1.1
-      path=$(echo "$req" | awk '{print $2}')
-      case "$path" in
-        /callback*)
-          query="${path#*\?}"
-          api_key=""; tenant_id=""
-          IFS='&' read -ra parts <<< "$query"
-          for kv in "${parts[@]}"; do
-            k="${kv%%=*}"; v="${kv#*=}"
-            # urldecode minimal
-            v=$(printf '%b' "${v//%/\\x}")
-            [[ "$k" == "api_key"   ]] && api_key="$v"
-            [[ "$k" == "tenant_id" ]] && tenant_id="$v"
-          done
-          if [[ -n "$api_key" && -n "$tenant_id" ]]; then
-            printf '{"api_key":"%s","tenant_id":"%s"}' "$api_key" "$tenant_id" > "$RESULT_FILE"
-            # Send a final 200 to a fresh connection then exit.
-            { printf 'HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nConnection: close\r\n\r\n%s' "$AXONPUSH_OK_HTML"; } \
-              | nc -l -p "$PORT" -q 1 >/dev/null 2>&1 || true
-            exit 0
-          fi
-          ;;
-      esac
-    done
-  ) &
-  LISTENER_PID=$!
-}
-
-if (( have_python )); then
-  start_python_listener
-else
-  start_nc_listener
-fi
+start_python_listener
 
 # shellcheck disable=SC2317  # invoked via `trap`
 # shellcheck disable=SC2329 # invoked via trap

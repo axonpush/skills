@@ -1,21 +1,23 @@
 #!/usr/bin/env bash
-# api.sh: thin axonpush REST client.
+# api.sh: thin axonpush REST client for the no-MCP fallback.
 # Usage:
+#   bash api.sh publish-event <identifier> <payloadJSON> [channelId]
+#   bash api.sh list-events [channelId] [limit]
+#   bash api.sh list-traces [limit]
 #   bash api.sh list-apps
-#   bash api.sh create-app <name>
 #   bash api.sh list-app <appId>
+#   bash api.sh create-app <name>
 #   bash api.sh create-channel <name> <appId>
-#   bash api.sh publish-event <channelId> <identifier> <payloadJSON>
-#   bash api.sh list-events <channelId> [limit]
 #
 # Reads from env:
 #   AXONPUSH_API_KEY    (required)
-#   AXONPUSH_TENANT_ID  (required)
 #   AXONPUSH_BASE_URL   (default: https://api.axonpush.xyz)
+#   AXONPUSH_CHANNEL_ID (optional; publish-event falls back to the default channel)
+#   AXONPUSH_TENANT_ID  (optional; keys already name their organisation)
 #
-# Auth headers (verified against the wizard's api-helper.ts and api-client.ts):
-#   X-API-Key: <key>
-#   x-tenant-id: <tenant>
+# A publish key (events:publish, events:read, observe:read) can publish and read
+# events and traces. list-apps and create-app need apps:manage; create-channel
+# needs channels:manage.
 #
 # All commands print JSON to stdout. Errors go to stderr with non-zero exit.
 
@@ -33,42 +35,44 @@ fi
 cmd="${1:-}"
 shift || true
 
-# Help / usage must work without creds.
 case "$cmd" in
   ""|-h|--help|help)
     cat >&2 <<EOF
 api.sh: axonpush REST client.
 
 Commands:
-  list-apps
-  create-app <name>                                      (name min 5 chars)
-  list-app <appId>
-  create-channel <name> <appId>                          (name min 5 chars)
-  publish-event <channelId> <identifier> <payloadJSON>
-  list-events <channelId> [limit]                        (default limit=10)
+  publish-event <identifier> <payloadJSON> [channelId]   (default channel when omitted)
+  list-events [channelId] [limit]                        (default limit=10)
+  list-traces [limit]                                    (default limit=10)
+  list-apps                                              (needs apps:manage)
+  list-app <appId>                                       (needs apps:manage)
+  create-app <name>                                      (needs apps:manage)
+  create-channel <name> <appId>                          (needs channels:manage)
 
-Env: AXONPUSH_API_KEY, AXONPUSH_TENANT_ID, AXONPUSH_BASE_URL (default https://api.axonpush.xyz)
+Env: AXONPUSH_API_KEY, AXONPUSH_BASE_URL (default https://api.axonpush.xyz),
+     AXONPUSH_CHANNEL_ID and AXONPUSH_TENANT_ID (both optional)
 EOF
     [[ -z "$cmd" ]] && exit 2 || exit 0
     ;;
 esac
 
 : "${AXONPUSH_API_KEY:?api.sh: AXONPUSH_API_KEY is required}"
-: "${AXONPUSH_TENANT_ID:?api.sh: AXONPUSH_TENANT_ID is required}"
 BASE_URL="${AXONPUSH_BASE_URL:-https://api.axonpush.xyz}"
+BASE_URL="${BASE_URL%/}"
 
 req() {
-  # $1 method, $2 path, $3 (optional) JSON body
   local method="$1" path="$2" body="${3:-}"
   local url="${BASE_URL}${path}"
   local args=(
     -sS -L
     -X "$method"
     -H "X-API-Key: ${AXONPUSH_API_KEY}"
-    -H "x-tenant-id: ${AXONPUSH_TENANT_ID}"
     -H "Content-Type: application/json"
     -w '\n__HTTP_STATUS__:%{http_code}'
   )
+  if [[ -n "${AXONPUSH_TENANT_ID:-}" ]]; then
+    args+=( -H "x-tenant-id: ${AXONPUSH_TENANT_ID}" )
+  fi
   if [[ -n "$body" ]]; then
     args+=( --data "$body" )
   fi
@@ -86,70 +90,62 @@ req() {
   elif echo "$payload" | jq -e . >/dev/null 2>&1; then
     echo "$payload" | jq .
   else
-    # Non-JSON success body: pass through verbatim.
     printf '%s\n' "$payload"
   fi
 }
 
+uri() {
+  jq -rn --arg value "$1" '$value | @uri'
+}
+
+check_limit() {
+  if ! [[ "$1" =~ ^[0-9]+$ ]] || (( $1 < 1 || $1 > 500 )); then
+    echo "api.sh: limit must be 1-500" >&2
+    exit 2
+  fi
+}
+
 case "$cmd" in
-  list-apps)
-    req GET /apps
-    ;;
-  create-app)
-    name="${1:-}"
-    [[ -z "$name" ]] && { echo "api.sh: create-app <name>" >&2; exit 2; }
-    if (( ${#name} < 5 )); then
-      echo "api.sh: app name must be at least 5 characters (got ${#name}: '$name')" >&2
-      exit 2
-    fi
-    req POST /apps "$(jq -n --arg name "$name" '{name: $name}')"
-    ;;
-  list-app)
-    app_id="${1:-}"
-    [[ -z "$app_id" ]] && { echo "api.sh: list-app <appId>" >&2; exit 2; }
-    apps=$(req GET /apps)
-    # App identifiers are UUID strings; match against both .id and .appId.
-    match=$(echo "$apps" | jq --arg id "$app_id" '(.apps // .) | map(select(.id == $id or .appId == $id)) | .[0] // empty')
-    if [[ -z "$match" || "$match" == "null" ]]; then
-      echo "api.sh: app not found: $app_id" >&2
-      exit 1
-    fi
-    # GET /apps/<id> includes channels[]; fetch by .id (UUID) for accuracy.
-    real_id=$(echo "$match" | jq -r '.appId // .id')
-    req GET "/apps/${real_id}"
-    ;;
-  create-channel)
-    name="${1:-}"; app_id="${2:-}"
-    [[ -z "$name" || -z "$app_id" ]] && { echo "api.sh: create-channel <name> <appId>" >&2; exit 2; }
-    if (( ${#name} < 5 )); then
-      echo "api.sh: channel name must be at least 5 characters (got ${#name}: '$name')" >&2
-      exit 2
-    fi
-    # App scope is carried by the route; the generated create DTO accepts name only.
-    encoded_app=$(jq -rn --arg value "$app_id" '$value | @uri')
-    req POST "/apps/${encoded_app}/channels" "$(jq -n --arg name "$name" '{name: $name}')"
-    ;;
   publish-event)
-    channel_id="${1:-}"; identifier="${2:-}"; payload="${3:-}"
-    [[ -z "$channel_id" || -z "$identifier" || -z "$payload" ]] && {
-      echo "api.sh: publish-event <channelId> <identifier> <payloadJSON>" >&2; exit 2;
+    identifier="${1:-}"; payload="${2:-}"; channel_id="${3:-${AXONPUSH_CHANNEL_ID:-}}"
+    [[ -z "$identifier" || -z "$payload" ]] && {
+      echo "api.sh: publish-event <identifier> <payloadJSON> [channelId]" >&2; exit 2;
     }
-    # Sanity-check payload is valid JSON before sending.
     if ! echo "$payload" | jq -e . >/dev/null 2>&1; then
       echo "api.sh: payload must be valid JSON" >&2; exit 2;
     fi
     req POST /event "$(jq -n --arg id "$identifier" --arg ch "$channel_id" --argjson p "$payload" \
-      '{identifier: $id, channel_id: $ch, payload: $p, eventType: "custom"}')"
+      '{identifier: $id, payload: $p, eventType: "custom"} + (if $ch == "" then {} else {channel_id: $ch} end)')"
     ;;
   list-events)
-    channel_id="${1:-}"; limit="${2:-10}"
-    [[ -z "$channel_id" ]] && { echo "api.sh: list-events <channelId> [limit]" >&2; exit 2; }
-    if ! [[ "$limit" =~ ^[0-9]+$ ]] || (( limit < 1 || limit > 500 )); then
-      echo "api.sh: limit must be 1-500" >&2
-      exit 2
-    fi
-    encoded_channel=$(jq -rn --arg value "$channel_id" '$value | @uri')
-    req GET "/events?channelId=${encoded_channel}&limit=${limit}"
+    channel_id="${1:-${AXONPUSH_CHANNEL_ID:-}}"; limit="${2:-10}"
+    check_limit "$limit"
+    query="limit=${limit}"
+    [[ -n "$channel_id" ]] && query="channelId=$(uri "$channel_id")&${query}"
+    req GET "/events?${query}"
+    ;;
+  list-traces)
+    limit="${1:-10}"
+    check_limit "$limit"
+    req GET "/traces?limit=${limit}"
+    ;;
+  list-apps)
+    req GET /apps
+    ;;
+  list-app)
+    app_id="${1:-}"
+    [[ -z "$app_id" ]] && { echo "api.sh: list-app <appId>" >&2; exit 2; }
+    req GET "/apps/$(uri "$app_id")"
+    ;;
+  create-app)
+    name="${1:-}"
+    [[ -z "$name" ]] && { echo "api.sh: create-app <name>" >&2; exit 2; }
+    req POST /apps "$(jq -n --arg name "$name" '{name: $name}')"
+    ;;
+  create-channel)
+    name="${1:-}"; app_id="${2:-}"
+    [[ -z "$name" || -z "$app_id" ]] && { echo "api.sh: create-channel <name> <appId>" >&2; exit 2; }
+    req POST "/apps/$(uri "$app_id")/channels" "$(jq -n --arg name "$name" '{name: $name}')"
     ;;
   *)
     echo "api.sh: unknown command '$cmd'" >&2
