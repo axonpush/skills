@@ -6,7 +6,7 @@ These skills teach a coding agent (Claude Code, Cursor, Codex and others) to add
 
 From there the same agent can:
 
-1. Turn chosen runs into de-identified, versioned training datasets you own, with lineage back to the source traces (`axonpush-datasets`).
+1. Turn chosen runs into de-identified, versioned training files you own, with lineage back to the source traces (`axonpush-exports`).
 2. Check an agent's claimed results (a refund issued, a booking made) against your own system of record and alert on mismatches (`axonpush-outcome-checks`).
 3. Build dashboards and alerts that fit the app (`axonpush-tailor-dashboard`), and debug failed or costly runs from the code (`axonpush-investigate`).
 
@@ -45,11 +45,10 @@ invoked directly, for example `/axonpush-langchain`.
 | Skill | Purpose |
 | --- | --- |
 | `axonpush-integrate` | Tracing setup: detect the stack, pick the integration or OTLP path, get a key through a claim link, verify the first trace. |
-| `axonpush-datasets` | Curate traced runs into versioned datasets and hand off to the dataset export wizard. |
+| `axonpush-exports` | Choose traced runs worth keeping and export them as de-identified training files. |
 | `axonpush-outcome-checks` | Check claimed agent outcomes against the system of record: contract, local tests, runtime connection, preview and apply. |
 | `axonpush-tailor-dashboard` | SQL panel dashboards and alert rules over spans, logs and events; workspace activity views. |
 | `axonpush-investigate` | Investigate a failed, slow or costly run, a recurring error or a stuck entity from trace evidence. |
-| `axonpush-compliance` | Record declared tasks, human decisions, policy outcomes and notices with the SDK evidence recorders. |
 | `otel-python`, `otel-ts`, `dotnet-otel` | Send existing OpenTelemetry over OTLP, or add GenAI spans with the SDK telemetry modules. |
 | `langchain`, `deepagents`, `crewai`, `openai-agents`, `anthropic` | Python framework integrations. |
 | `ts-langchain`, `ts-langgraph`, `ts-openai-agents`, `ts-anthropic`, `ts-vercel-ai`, `ts-llamaindex`, `ts-mastra`, `ts-google-adk` | TypeScript framework integrations. |

@@ -15,12 +15,16 @@ Requires the axonpush MCP. If it is not connected, ask the user to run `claude m
 
 ## 2. Fetch the evidence
 
+With no run in hand, start with `home_get`: it lists what needs attention now, worst first. With an order, call, user or trace id in hand, `find_by_id` returns everything that happened to it in time order.
+
 Use the smallest set of read tools that answers the question:
 
 - **One run**: `traces_get` returns the ordered spans: the request, each model call, tool call and hand-off, with errors, durations, tokens and cost. To find it from a description, `traces_list` with filters such as `agent`, `tool`, `model`, `service`, `status`, `errorsOnly: true`, `minDurationMs`, `content` (text in prompts, outputs or tool data), `q` and `sort` (`duration_desc`, `cost_desc`, `tokens_desc`).
 - **Model or tool calls across runs**: `spans_list` with `kind: "model"` or `kind: "tool"`.
 - **A recurring error**: `errors_list`, `errors_get` and `errors_events` (each event carries a trace id). `errors_feedback` and `attachments_list` for user reports.
-- **Patterns found for you**: `insights_list` and `insights_get`; `insights_agents`, `insights_tools`, `insights_models`, `insights_handoffs`, `insights_runs` and `insights_newErrors` for health by agent, tool, model and hand-off.
+- **Health by part**: `insights_agents`, `insights_tools`, `insights_models`, `insights_handoffs`, `insights_runs` and `insights_newErrors`.
+- **A background job**: `insights_jobs` lists jobs with their failures in a row and the reason, failing first; `insights_job` shows one job's runs and attempts.
+- **Is it sending at all?** `services_list` shows when each service was last heard from. Silence is not success.
 - **Logs and events around it**: `events_fields` to learn the field names, then `events_query` with SQL over logs, spans and events (check a draft with `events_queryCheck`). `events_search` for simple filters.
 - **Neighbours**: `traces_related` and `traces_causality` follow links between runs; `conversations_get` shows a multi-turn conversation's traces in order.
 - **A stuck business entity** (ticket, order, candidate): `workspaces_list`, `activity_entities`, then `activity_timeline` with `ref=type:id`, `activity_incidents` and `activity_health`. Timeline entries link to traces.
@@ -30,7 +34,7 @@ Use the smallest set of read tools that answers the question:
 
 ## 3. Relate it to this repository
 
-Map the failing step to code: match service, operation, agent and tool names and stack frames to files, and the trace's `release` to a commit. `releases_list` and `releases_get` show release health. The deployed code may differ from the local checkout; check the release before assuming.
+Map the failing step to code: match service, operation, agent and tool names and stack frames to files, and the trace's `release` to a commit. `releases_list` and `releases_get` compare each service with the release it ran before. The deployed code may differ from the local checkout; check the release before assuming.
 
 ## 4. Widen only if it helps
 

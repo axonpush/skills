@@ -5,7 +5,7 @@ description: Set up axonpush tracing for an AI agent or LLM application. Connect
 
 # Integrate axonpush
 
-axonpush is AI agent tracing and LLM observability built on OpenTelemetry. Every model call, tool call and hand-off a run makes is recorded on one trace, in full (prompts, responses, tool arguments and results, token use and cost). From there the user can turn chosen runs into de-identified training datasets they own (`axonpush-datasets`) and check an agent's claimed results against their own system of record (`axonpush-outcome-checks`).
+axonpush is AI agent tracing and LLM observability built on OpenTelemetry. Every model call, tool call and hand-off a run makes is recorded on one trace, in full (prompts, responses, tool arguments and results, token use and cost). From there the user can turn chosen runs into de-identified training files they own (`axonpush-exports`) and check an agent's claimed results against their own system of record (`axonpush-outcome-checks`).
 
 Tracing is passive. Never reroute model calls, add blocking or approval steps, or change prompts, auth, responses or side effects to integrate it. The SDKs are fail-open: if axonpush is unreachable, the application keeps working.
 
@@ -79,7 +79,7 @@ Run the app once (a test or a local request) and confirm the run arrived:
 
 Report each service as `verified` (seen in `traces_get`), `wired but unverified`, or `gap`, with the path used, the env vars it needs and any content the user should know is captured. Do not commit, deploy or rotate keys unless the user asked.
 
-Then offer the next steps that fit: `axonpush-datasets` to keep good runs as training data, `axonpush-tailor-dashboard` for dashboards and alerts, `axonpush-outcome-checks` to check claimed results, `axonpush-investigate` for failures. For business entity views (tickets, orders, candidates) with `observe`/`identify`, see [business activity](references/observability.md).
+Then offer the next steps that fit: `axonpush-exports` to keep good runs as training data, `axonpush-tailor-dashboard` for dashboards and alerts, `axonpush-outcome-checks` to check claimed results, `axonpush-investigate` for failures. For business entity views (tickets, orders, candidates) with `observe`/`identify`, see [business activity](references/observability.md).
 
 ## Fallback without MCP
 

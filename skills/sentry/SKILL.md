@@ -1,6 +1,6 @@
 ---
 name: sentry
-description: Point an existing Sentry SDK at axonpush by swapping its DSN, so errors, spans (including Sentry's AI agent spans), logs, cron check-ins, release health and feedback land in axonpush on the same traces as the app's agent runs. Uses the SENTRY_DSN from workspaces_connect or the dashboard's Sentry card. Use only when the project already uses Sentry (Python, TypeScript or .NET).
+description: Point an existing Sentry SDK at axonpush by swapping its DSN, so errors, spans (including Sentry's AI agent spans), logs, release health and feedback land in axonpush on the same traces as the app's agent runs. Uses the SENTRY_DSN from workspaces_connect or the dashboard's Sentry card. Use only when the project already uses Sentry (Python, TypeScript or .NET).
 ---
 
 # Sentry diagnostics in axonpush
@@ -60,7 +60,7 @@ Turning off user data collection alone is not enough. Use the SDK's `before_send
 
 ## Coverage
 
-The server accepts the envelope and store endpoints (`/api/{projectId}/envelope/` and `/api/{projectId}/store/`). Errors, spans and transactions (including streamed spans and `gen_ai.*` agent spans from Sentry's OpenAI, Anthropic, LangGraph, Vercel AI and MCP integrations), logs, metrics, cron check-ins, sessions, attachments and user feedback are ingested. Replays and profiles are not supported. axonpush does no server-side sampling, so the SDK's `traces_sample_rate` decides what is kept. Keep W3C `traceparent` propagation across services so Sentry events, OTLP spans and SDK events join on one trace.
+The server accepts the envelope and store endpoints (`/api/{projectId}/envelope/` and `/api/{projectId}/store/`). Errors, spans and transactions (including streamed spans and `gen_ai.*` agent spans from Sentry's OpenAI, Anthropic, LangGraph, Vercel AI and MCP integrations), logs, metrics, sessions, attachments and user feedback are ingested. Cron check-ins, replays and profiles are not stored. axonpush does no server-side sampling, so the SDK's `traces_sample_rate` decides what is kept. Keep W3C `traceparent` propagation across services so Sentry events, OTLP spans and SDK events join on one trace.
 
 If a framework is traced both by Sentry's AI integration and an axonpush integration, the same model call is recorded twice; keep one.
 

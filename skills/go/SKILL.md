@@ -118,7 +118,7 @@ Telemetry calls (`Events.Publish`, the log handler, agent runs, `Observe`, `Iden
 
 ## Also in the SDK
 
-Generated resources for every API area (`client.Traces`, `client.Errors`, `client.Datasets`, `client.Workflows` and more), `client.Observe` / `client.Identify` for workspace activity (see `axonpush-integrate`'s business activity reference), `EvidenceRecorder` (see `axonpush-compliance`) and `VerifyWebhookV2` for webhook signatures.
+Generated resources for every API area (`client.Traces`, `client.Errors`, `client.DatasetExports`, `client.Workflows` and more), `client.Observe` / `client.Identify` for workspace activity (see `axonpush-integrate`'s business activity reference) and `VerifyWebhookV2` for webhook signatures.
 
 ## Verify
 

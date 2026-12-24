@@ -4,6 +4,23 @@ All notable changes to this plugin are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project
 adheres to [SemVer](https://semver.org/).
 
+## [Unreleased]
+
+These skills need the reduced axonpush server.
+
+### Changed
+
+- `axonpush-datasets` is now `axonpush-exports`: choose runs from traces and
+  export them, without a separate dataset step.
+- `axonpush-investigate` starts from `home_get` and `find_by_id`, and covers
+  background jobs and services that stopped sending.
+- `axonpush-tailor-dashboard` lists the new alert metrics and starter rules.
+
+### Removed
+
+- `axonpush-compliance`, and mentions of cron check-ins, evaluators, prompts,
+  experiments and annotation queues, which axonpush no longer has.
+
 ## [0.0.11] – 2026-12-14
 
 ### Changed
