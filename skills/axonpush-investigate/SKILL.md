@@ -19,7 +19,7 @@ With no run in hand, start with `home_get`: it lists what needs attention now, w
 
 Use the smallest set of read tools that answers the question:
 
-- **One run**: `traces_get` returns the ordered spans: the request, each model call, tool call and hand-off, with errors, durations, tokens and cost. To find it from a description, `traces_list` with filters such as `agent`, `tool`, `model`, `service`, `status`, `errorsOnly: true`, `minDurationMs`, `content` (text in prompts, outputs or tool data), `q` and `sort` (`duration_desc`, `cost_desc`, `tokens_desc`).
+- **One run**: start with `traces_explain`. It says how the run ended, which step failed and why, and outlines every step in one short answer. When you need a step in full, `traces_get` returns the ordered spans: the request, each model call, tool call and hand-off, with errors, durations, tokens and cost. To find it from a description, `traces_list` with filters such as `agent`, `tool`, `model`, `service`, `status`, `errorsOnly: true`, `minDurationMs`, `content` (text in prompts, outputs or tool data), `q` and `sort` (`duration_desc`, `cost_desc`, `tokens_desc`).
 - **Model or tool calls across runs**: `spans_list` with `kind: "model"` or `kind: "tool"`.
 - **A recurring error**: `errors_list`, `errors_get` and `errors_events` (each event carries a trace id). `errors_feedback` and `attachments_list` for user reports.
 - **Health by part**: `insights_agents`, `insights_tools`, `insights_models`, `insights_handoffs`, `insights_runs` and `insights_newErrors`.
