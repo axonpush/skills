@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "axonpush": {
+      "type": "http",
+      "url": "https://api.axonpush.xyz/mcp"
+    }
+  }
+}

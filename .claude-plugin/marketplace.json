@@ -15,8 +15,8 @@
         "source": "github",
         "repo": "axonpush/skills"
       },
-      "version": "0.0.11",
-      "description": "Trace AI agents and LLM calls with axonpush over OpenTelemetry. Guided MCP setup wires the integration and verifies the first trace; follow-on skills cover datasets, outcome checks, dashboards, alerts and investigation.",
+      "version": "0.0.12",
+      "description": "See what your AI agents did and why they failed. Connects the axonpush MCP server to search traces, logs, errors and costs, and adds skills to set up tracing over OpenTelemetry, investigate failed runs, build dashboards and alerts, and check outcomes.",
       "category": "observability",
       "keywords": [
         "axonpush",
@@ -25,7 +25,7 @@
         "opentelemetry",
         "otlp",
         "ai-agents",
-        "datasets",
+        "exports",
         "fine-tuning",
         "outcome-checks",
         "dashboards",

@@ -6,15 +6,26 @@ adheres to [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
-These skills need the reduced axonpush server.
+## [0.0.12] – 2026-12-31
+
+### Added
+
+- The plugin connects the axonpush MCP server by itself (`.mcp.json`).
 
 ### Changed
 
+- The plugin has an icon and a privacy link.
+- `axonpush-investigate` starts a run with `traces_explain`, which gives the
+  failed step and its cause in one short answer.
 - `axonpush-datasets` is now `axonpush-exports`: choose runs from traces and
   export them, without a separate dataset step.
 - `axonpush-investigate` starts from `home_get` and `find_by_id`, and covers
   background jobs and services that stopped sending.
 - `axonpush-tailor-dashboard` lists the new alert metrics and starter rules.
+
+### Fixed
+
+- The plugin manifest passes validation: `repository` is now a plain address.
 
 ### Removed
 

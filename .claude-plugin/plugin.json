@@ -1,16 +1,13 @@
 {
   "name": "axonpush",
-  "version": "0.0.11",
-  "description": "AI agent tracing and LLM observability on OpenTelemetry, set up by your coding agent. Wires the right SDK integration or OTLP exporter, confirms the first trace over MCP, then builds datasets from good runs, outcome checks, dashboards and alerts.",
+  "version": "0.0.12",
+  "description": "See what your AI agents did and why they failed. Connects the axonpush MCP server to search traces, logs, errors and costs, and adds skills to set up tracing over OpenTelemetry, investigate failed runs, build dashboards and alerts, and check outcomes.",
   "author": {
     "name": "axonpush",
     "url": "https://axonpush.xyz"
   },
   "homepage": "https://github.com/axonpush/skills",
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/axonpush/skills.git"
-  },
+  "repository": "https://github.com/axonpush/skills",
   "license": "MIT",
   "keywords": [
     "axonpush",
@@ -19,7 +16,7 @@
     "opentelemetry",
     "otlp",
     "ai-agents",
-    "datasets",
+    "exports",
     "fine-tuning",
     "outcome-checks",
     "dashboards",
@@ -38,5 +35,6 @@
     "go",
     "sentry",
     "logging"
-  ]
+  ],
+  "privacyPolicyUrl": "https://axonpush.xyz/privacy"
 }

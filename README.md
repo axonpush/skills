@@ -30,7 +30,9 @@ npx skills add axonpush/skills
 
 ## Usage
 
-Connect the MCP first (OAuth, no keys to copy):
+The plugin connects the axonpush MCP server for you. Sign in through your agent
+when it asks; there are no keys to copy. If you installed only the skills, add the
+server yourself:
 
 ```
 claude mcp add --transport http axonpush https://api.axonpush.xyz/mcp
@@ -62,6 +64,12 @@ Skills follow the current SDK source in [axonpush/sdks](https://github.com/axonp
 (`axonpush` on PyPI, `@axonpush/sdk` on npm, `AxonPush`, `AxonPush.Otel` and
 `AxonPush.SemanticKernel` on NuGet, and the `github.com/axonpush/sdks/packages/go` module) and the docs at https://docs.axonpush.xyz.
 Where a feature is newer than the published package, the skill says so.
+
+## Network access and credentials
+
+- **MCP server:** `https://api.axonpush.xyz/mcp`, with OAuth sign-in or an axonpush API key. Tools follow the permissions of the account or key.
+- **Your application:** once traced, it sends telemetry to `https://api.axonpush.xyz` with a publish key you save yourself.
+- The plugin has no hooks and runs no background process. The skills never print or ask for a key.
 
 ## Local development
 
