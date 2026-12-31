@@ -24,7 +24,8 @@ Claude Code (add the marketplace, then install the plugin from it):
 GitHub Copilot CLI:
 
 ```
-copilot plugin install axonpush/skills
+copilot plugin marketplace add axonpush/skills
+copilot plugin install axonpush@axonpush-plugins
 ```
 
 Gemini CLI:
