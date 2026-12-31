@@ -6,6 +6,15 @@ adheres to [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.0.13] – 2026-12-31
+
+### Added
+
+- `plugin.json` and `mcp.json` at the root, for GitHub Copilot and other clients
+  that follow the Agent Plugins format.
+- `gemini-extension.json`, so Gemini CLI can install the skills and MCP server.
+- `assets/icon.png`.
+
 ## [0.0.12] – 2026-12-31
 
 ### Added

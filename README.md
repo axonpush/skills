@@ -21,8 +21,19 @@ Claude Code (add the marketplace, then install the plugin from it):
 /plugin install axonpush@axonpush-plugins
 ```
 
-Any other agent (Cursor, Codex, OpenCode, Cline, GitHub Copilot, Windsurf,
-Gemini, and 40+ more) via [skills.sh](https://skills.sh):
+GitHub Copilot CLI:
+
+```
+copilot plugin install axonpush/skills
+```
+
+Gemini CLI:
+
+```
+gemini extensions install https://github.com/axonpush/skills
+```
+
+Any other agent (Cursor, Codex, OpenCode, Cline, Windsurf, and 40+ more) via [skills.sh](https://skills.sh):
 
 ```
 npx skills add axonpush/skills
